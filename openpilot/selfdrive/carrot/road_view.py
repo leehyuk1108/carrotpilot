@@ -24,7 +24,8 @@ class RoadView:
   lines: tuple = (UNKNOWN, UNKNOWN)   # as they are from our side: dashed, or solid (also: yellow, blue) and not to be crossed
   opens: tuple = (False, False)  # a lane begins there, a few metres ahead
   posts: tuple = (False, False)  # delineators or bollards stand on that line or in the lane behind it, or a row of them begins there farther on
-  behind: tuple = (False, False) # that line is white and there is a lane behind it, however it is painted: no edge of the road
+  double: tuple = (False, False) # that line is a white double one, however each of the two is painted: no edge of the road
+  colored: tuple = (False, False)     # it is a yellow or blue one
   guides: tuple = ()             # the colored bands in the lanes beside us and in ours: (color, lanes to the right of ours)
 
 
@@ -35,16 +36,6 @@ def _line(line, side) -> int:
   # of two lines the nearer one is ours; styles are told from left to right
   ours = {'solidDashed': ('dashed', 'solid'), 'dashedSolid': ('solid', 'dashed'), 'doubleSolid': ('solid', 'solid')}.get(style, (style, style))[side]
   return DASHED if color == 'white' and ours == 'dashed' else SOLID
-
-
-def _behind(line, side, index, count) -> bool:
-  """Whether there is a lane behind that white line, as the lanes are counted. Where they are not, one solid line may be the edge of the road,
-  with the shoulder behind it. Two side by side are none, but to the left yellow ones look white at night: only to the right."""
-  if not line.seen or str(line.color) != 'white':
-    return False
-  if index:
-    return index > 1 if side == LEFT else index < count
-  return side == RIGHT and str(line.style) in ('doubleSolid', 'solidDashed', 'dashedSolid')
 
 
 def _posts(marks) -> tuple:
@@ -73,17 +64,19 @@ def road_view(marks, now_ns) -> RoadView | None:
   try:
     if marks is None or not marks.timestampEof or not 0 <= now_ns - marks.timestampEof + FRESH_NS // 6 < FRESH_NS:
       return None
-    lines, opens, behind = [UNKNOWN, UNKNOWN], [False, False], [False, False]
-    sure = 0 < marks.laneIndex <= marks.laneCount
-    index, count = (marks.laneIndex, marks.laneCount) if sure else (0, 0)
+    lines, opens, double, colored = [UNKNOWN, UNKNOWN], [False, False], [False, False], [False, False]
     for line in marks.lines:
       side = line.place   # 0: the left line of our lane, 1: the right one
       if side not in (LEFT, RIGHT) or line.alpha < .3:
         continue
       opens[side] = 0. < line.begin < AHEAD_M
       lines[side] = UNKNOWN if opens[side] else _line(line, side)
-      behind[side] = not opens[side] and _behind(line, side, index, count)
-    return RoadView(index, count, tuple(lines), tuple(opens), _posts(marks), tuple(behind),
+      if line.seen:
+        colored[side] = str(line.color) != 'white'
+        double[side] = not opens[side] and not colored[side] and str(line.style) in ('doubleSolid', 'solidDashed', 'dashedSolid')
+    sure = 0 < marks.laneIndex <= marks.laneCount
+    return RoadView(marks.laneIndex if sure else 0, marks.laneCount if sure else 0, tuple(lines), tuple(opens), _posts(marks),
+                    tuple(double), tuple(colored),
                     tuple((str(g.color), g.lane) for g in marks.guides if g.alpha >= .5))
   except (AttributeError, TypeError, ValueError):
     return None

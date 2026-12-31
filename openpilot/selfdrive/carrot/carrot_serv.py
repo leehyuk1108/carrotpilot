@@ -26,7 +26,8 @@ from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, pa
 from openpilot.selfdrive.carrot.deceleration_source import deceleration_candidates, e2e_speed_camera_cap
 from openpilot.selfdrive.navdy.navigation import NavigationReader
 from openpilot.selfdrive.navdy.policy import read_navigation_pair
-from openpilot.selfdrive.carrot.atc_highway import ANY_LINE as HIGHWAY_ANY_LINE, TYPES as HIGHWAY_TYPES, HighwayAtc
+from openpilot.selfdrive.carrot.atc_highway import HighwayAtc
+from openpilot.selfdrive.car.stock_lane_markings import stock_lane_codes, stock_lane_sample_fresh
 from openpilot.selfdrive.carrot.lane_index import LaneIndexEstimator, fill_lane_estimate
 from openpilot.selfdrive.carrot.road_view import road_edges, road_view
 from openpilot.selfdrive.navigation.provenance import RoutePublication
@@ -94,6 +95,7 @@ nav_type_mapping = {
 import collections
 
 COUNTDOWN_NEW_TARGET_MIN_JUMP_M = 20.0
+TBT_BEAR_RIGHT = 18
 SCHOOL_ZONE_GAS_OVERRIDE_TIMEOUT_S = 3.0
 # Intersection-turn speed cap (_turn_desire_speed). GM lateral drops out below 10-12 km/h (minSteerSpeed), so a turn
 # cap (this one and ATC's) never asks for less than 15 km/h whatever AutoTurnControlSpeedTurn says (user, 2026-12-17).
@@ -141,6 +143,7 @@ class CarrotServ:
     self.lane_estimator = LaneIndexEstimator()  # current-lane estimate, for logs and AutoTurnControl 4
     self.lane_estimate = None
     self.highway_atc = HighwayAtc()
+    self.bear_right = 0, 0., 0.   # nTBTDist as sent last, what is left of it, and when that was
     self.highway_atc_failed = False
     self.model_routes = RoutePublication()
     self.model_guidance_current = self.model_guidance_next = None
@@ -1652,14 +1655,20 @@ class CarrotServ:
         if str(model.meta.laneChangeState) == "laneChangeFinishing":
           changing *= 2   # over the line
       view = road_view(sm['roadMarks'] if sm.seen['roadMarks'] else None, model.timestampEof)
-      side = self.highway_atc.update(
-        now, v_ego, active and self._current_highway_time(time.monotonic_ns()) > 0, self.xTurnInfo, self.xDistToTurn,
+      info, distance = self.xTurnInfo, self.xDistToTurn
+      if info <= 0 and self.nTBTTurnType == TBT_BEAR_RIGHT and self.nTBTDist > 0:   # an exit, too (Naver, 2026-12-31); 17, to the left, is in the table
+        sent, left, at = self.bear_right
+        left = left - v_ego * min(now - at, 1.) if sent == self.nTBTDist else float(self.nTBTDist)
+        self.bear_right = self.nTBTDist, left, now
+        info, distance = 4, left
+      self.highway_atc.update(
+        now, v_ego, active and self._current_highway_time(time.monotonic_ns()) > 0, info, distance,
         self.navdy_navigation.lane() if navdy else None,
         # (what navigation and the radar's road edge make of it counts the shoulder as a lane)
         self.lane_estimate.lane_from_left if self.lane_estimate and self.lane_estimate.left_source == 'camera' else 0,
         view, view.lines if view is not None else (-1, -1), changing,
-        road_edges(CS)[1])
-      return (HIGHWAY_ANY_LINE if self.highway_atc.any_line else HIGHWAY_TYPES)[side]
+        road_edges(CS)[1], stock_lane_codes(CS) if CS.canValid and stock_lane_sample_fresh(CS) else None, road_edges(CS)[0])
+      return self.highway_atc.type
     except Exception:
       if not self.highway_atc_failed:
         self.highway_atc_failed = True

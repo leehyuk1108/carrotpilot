@@ -122,7 +122,7 @@ class TestDesireHelperHighway:
   @pytest.mark.parametrize("side", ["left", "right"])
   def test_over_a_solid_line_near_the_exit(self, side):
     i = 0 if side == "left" else 1
-    self.road = RoadView(lines=(1, 1), behind=(True, True))
+    self.road = RoadView(lines=(1, -1))
     self.ask(side)
     assert LCS.laneChangeStarting not in self.run(6)                      # farther than that: as ever
     self.ask(f"{side} any line")
@@ -130,11 +130,9 @@ class TestDesireHelperHighway:
     assert self.helper.lane_change_direction == (LCD.left, LCD.right)[i]
 
   @pytest.mark.parametrize("road, edges", [
-    (RoadView(lines=(0, 1)), (None, None)),                                       # the shoulder may be behind it, or it is yellow
-    (RoadView(lines=(1, 1), behind=(True, False)), (None, None)),                 # that is the other side
-    (RoadView(lines=(0, -1), behind=(False, False)), (None, None)),
-    (RoadView(lines=(0, 1), behind=(False, True)), (9., 4.)),                     # no room
-    (RoadView(lines=(0, 1), behind=(False, True), posts=(False, True)), (None, None)),
+    (RoadView(lines=(0, 1), colored=(False, True)), (None, None)),                # yellow or blue
+    (RoadView(lines=(0, 1)), (9., 4.)),                                           # no room
+    (RoadView(lines=(0, 1), posts=(False, True)), (None, None)),
     (None, (None, None)),
   ])
   def test_what_still_stops_it_near_the_exit(self, road, edges):
@@ -142,14 +140,30 @@ class TestDesireHelperHighway:
     self.ask("right any line")
     assert LCS.laneChangeStarting not in self.run(8, edges=edges)
 
+  @pytest.mark.parametrize("line, double, colored, goes", [
+    (1, True, False, True), (-1, False, False, True), (0, False, False, True), (1, False, False, False), (1, True, True, False),
+  ])
+  def test_merging_goes_over_a_double_line_but_not_over_a_single_solid_one(self, line, double, colored, goes):
+    self.road = RoadView(lines=(line, 1), double=(double, False), colored=(colored, False))
+    self.ask("left merging")
+    assert (self.until(LCS.laneChangeStarting) is not None) == goes
+
+  @pytest.mark.parametrize("then", [RoadView(lines=(1, 1)), RoadView(lines=(-1, 1), opens=(True, False))])   # the second begins ahead
+  def test_merging_stops_with_the_first_look_that_shows_a_single_solid_line(self, then):
+    self.road = RoadView(lines=(1, 1), double=(True, False))
+    self.ask("left merging")
+    assert LCS.laneChangeStarting not in self.run(1.5)
+    self.road = then
+    assert LCS.laneChangeStarting not in self.run(6)
+
   def test_a_car_beside_us_still_stops_it_near_the_exit(self):
-    self.road = RoadView(lines=(0, 1), behind=(False, True))
+    self.road = RoadView(lines=(0, 1))
     self.helper.right.bsd_detected_now = True
     self.ask("right any line")
     assert LCS.laneChangeStarting not in self.run(8)
 
   def test_the_solid_line_counts_again_once_the_route_is_silent(self):
-    self.road = RoadView(lines=(0, 1), behind=(False, True))
+    self.road = RoadView(lines=(0, 1))
     self.ask("right any line")
     self.run(1)
     self.fresh = False

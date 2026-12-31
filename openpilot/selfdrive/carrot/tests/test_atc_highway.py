@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from openpilot.selfdrive.carrot.atc_highway import (ANY_LINE, LEFT, RIGHT, STAY, TYPES, Goable, HighwayAtc, goable, lane_at_point, lanes_to_go,
+from openpilot.selfdrive.carrot.atc_highway import (ANY_LINE, LEFT, MERGING, RIGHT, STAY, TYPES, Goable, HighwayAtc, goable, lane_at_point, lanes_to_go,
                                                     route_color)
 from openpilot.selfdrive.carrot.lane_index import COLOR_SHIFT, POCKET_LEFT, POCKET_RIGHT, POCKET_SHIFT, NaviLane, NaviLaneState
 from openpilot.selfdrive.carrot.road_view import RoadView
@@ -25,14 +25,14 @@ class Drive:
     self.atc, self.now, self.v, self.highway = HighwayAtc(), 100., v_kph / 3.6, highway
     self.info, self.ahead = -1, 0.
     self.lanes, self.view, self.estimate, self.lines, self.changing = None, None, 0, (DASHED, DASHED), 0
-    self.edge = None
+    self.edge, self.stock, self.left_edge = None, None, None
 
   def go(self, metres=30.):
     side, end = STAY, metres
     while end > 0:
       navi = guidance(distance=max(self.ahead, 0.), **self.lanes) if self.lanes and self.ahead <= 1000. else None
       side = self.atc.update(self.now, self.v, self.highway, self.info, self.ahead, navi, self.estimate, self.view, self.lines, self.changing,
-                             self.edge)
+                             self.edge, self.stock, self.left_edge)
       self.now, self.ahead, end = self.now + DT, self.ahead - self.v * DT, end - self.v * DT
     return side
 
@@ -49,7 +49,7 @@ class Drive:
 
 
 def test_the_words_mean_the_same_to_both():
-  assert {TYPES[LEFT], TYPES[RIGHT], *ANY_LINE.values()} == set(SIDES) and TYPES[STAY] not in SIDES
+  assert {TYPES[LEFT], TYPES[RIGHT], MERGING, *ANY_LINE.values()} == set(SIDES) and TYPES[STAY] not in SIDES
   assert {name: SIDES[name] for name in ANY_LINE.values()} == SAME_SIDES and SAME_SIDES[ANY_LINE[LEFT]] == SIDES[TYPES[LEFT]]
 
 
@@ -71,12 +71,18 @@ def test_the_lane_at_the_point():
   assert lanes_to_go(Goable(5, 0, 0, (4, 5), 900.), 2) == 2 and lanes_to_go(Goable(5, 0, 0, (1,), 900.), 2) == -1
 
 
-@pytest.mark.parametrize("v_kph, at", [(58., 580.), (107., 1070.)])
-def test_an_exit_as_early_as_the_driver_did(v_kph, at):
+@pytest.mark.parametrize("v_kph, at", [(58., 1000.), (76., 1000.), (107., 1070.)])
+def test_an_exit_early_enough(v_kph, at):
   d = Drive(v_kph)
   d.info, d.ahead = 4, 2000.
   assert d.at(at + 60.) == STAY
   assert d.at(at - 40.) == RIGHT
+
+
+def test_an_exit_from_farther_lanes_is_begun_earlier():
+  d = Drive(100.)
+  d.info, d.ahead, d.view = 4, 2000., RoadView(1, 4)
+  assert d.at(1390.) == STAY and d.at(1290.) == RIGHT
 
 
 def test_not_off_the_motorway():
@@ -187,7 +193,7 @@ def test_does_not_merge_without_a_reason():
   d.lines, d.view = (DASHED, SOLID), RoadView(1, 2)
   assert d.go(300.) == STAY
   d = entrance()
-  d.go(1000.)
+  d.go(1600.)
   d.lines = DASHED, SOLID           # too far from it
   assert d.go(300.) == STAY
   d = entrance()
@@ -348,7 +354,7 @@ def test_a_change_that_was_called_off_leaves_the_lane_not_known():
 
 def test_any_line_only_within_a_kilometre_of_the_exit():
   d = Drive(120.)
-  d.info, d.ahead, d.view = 4, 1500., RoadView(1, 3, behind=(False, True))
+  d.info, d.ahead, d.view = 4, 1500., RoadView(1, 3)
   seen = []
   while d.ahead > 200.:
     seen.append((d.go(20.), d.ahead, d.atc.any_line))
@@ -360,7 +366,7 @@ def test_any_line_only_within_a_kilometre_of_the_exit():
 
 def test_any_line_ends_with_the_request():
   d = Drive()
-  d.info, d.ahead, d.view = 4, 900., RoadView(1, 3, behind=(False, True))
+  d.info, d.ahead, d.view = 4, 900., RoadView(1, 3)
   assert d.go(60.) == RIGHT and d.atc.any_line
   d.info, d.ahead = -1, 0.
   assert d.go() == STAY and not d.atc.any_line
@@ -384,7 +390,7 @@ def test_the_outermost_lane_unless_a_lane_is_behind_the_solid_line():
   for behind in (False, True):
     d = Drive()
     d.info, d.ahead, d.lines = 4, 900., (DASHED, SOLID)
-    d.view = RoadView(lines=(DASHED, SOLID), behind=(False, behind))
+    d.view = RoadView(lines=(DASHED, SOLID), double=(False, behind))
     assert d.go(100.) == (RIGHT if behind else STAY)
 
 
@@ -394,7 +400,7 @@ def test_lane_guidance_before_the_exit_is_not_the_exit(info, ahead, near):
   d.v = 0.                                      # it stands there: the distances stay
   navi = guidance(4, (4,), 800.)
   for _ in range(100):
-    side = d.atc.update(d.now, 120. / 3.6, True, info, ahead, navi, 0, RoadView(3, 4, (DASHED, SOLID), behind=(True, True)), (DASHED, SOLID), 0)
+    side = d.atc.update(d.now, 120. / 3.6, True, info, ahead, navi, 0, RoadView(3, 4, (DASHED, SOLID)), (DASHED, SOLID), 0)
     d.now += DT
   assert d.atc.any_line == (near and side == RIGHT) and (not near or side == RIGHT)
 
@@ -403,7 +409,7 @@ def test_farther_out_a_lane_behind_the_solid_line_changes_nothing():
   def drive(behind):
     d = Drive(120.)
     d.info, d.ahead, d.lines = 4, 1900., (DASHED, SOLID)
-    d.view = RoadView(lines=(DASHED, SOLID), behind=(False, behind))
+    d.view = RoadView(lines=(DASHED, SOLID), double=(False, behind))
     return [(d.go(20.), d.atc.outer, d.atc.pocket) for _ in range(44)]
   assert drive(False) == drive(True)
 
@@ -411,7 +417,7 @@ def test_farther_out_a_lane_behind_the_solid_line_changes_nothing():
 def test_near_the_exit_the_lane_behind_the_solid_line_is_found_after_all():
   d = Drive()
   d.info, d.ahead, d.lines = 4, 1500., (DASHED, SOLID)
-  d.view = RoadView(lines=(DASHED, SOLID), behind=(False, True))
+  d.view = RoadView(lines=(DASHED, SOLID), double=(False, True))
   assert d.at(1050.) == STAY and d.atc.outer
   assert d.at(850.) == RIGHT and d.atc.any_line
   d.edge = 3.                                   # no room beside us
@@ -420,9 +426,9 @@ def test_near_the_exit_the_lane_behind_the_solid_line_is_found_after_all():
 
 def test_a_double_line_beside_the_outermost_lane_is_believed_only_where_the_exit_lane_may_begin():
   d = Drive()
-  d.info, d.ahead, d.lines, d.view = 4, 980., (DASHED, SOLID), RoadView(3, 3, (DASHED, SOLID), behind=(True, False))
+  d.info, d.ahead, d.lines, d.view = 4, 980., (DASHED, SOLID), RoadView(3, 3, (DASHED, SOLID))
   assert d.at(900.) == STAY
-  d.view = RoadView(lines=(DASHED, SOLID), behind=(False, True))   # its number is lost
+  d.view = RoadView(lines=(DASHED, SOLID), double=(False, True))   # its number is lost
   assert {d.at(m) for m in range(880, 510, -20)} == {STAY} and not d.atc.any_line
   assert d.at(400.) == RIGHT and d.atc.any_line
 
@@ -431,9 +437,174 @@ def test_a_double_line_seen_for_a_moment_does_not_count():
   d = Drive()
   d.info, d.ahead, d.lines, d.view = 4, 480., (DASHED, SOLID), RoadView(lines=(DASHED, SOLID))
   for _ in range(6):
-    d.view = replace(d.view, behind=(False, True))
+    d.view = replace(d.view, double=(False, True))
     d.go(20.)                                                      # .7 s
     assert not d.atc.any_line
-    d.view = replace(d.view, behind=(False, False))
+    d.view = replace(d.view, double=(False, False))
     d.go(20.)
     assert not d.atc.any_line
+
+
+def test_a_line_the_cars_own_camera_sees_dashed_is_enough_near_the_exit():
+  d = Drive()                                     # 2026-12-31 20:05, at night: the Jetson saw no line for certain, the camera did all along
+  d.info, d.ahead, d.lines, d.view, d.stock = 4, 980., (-1, -1), RoadView(), (DASHED, DASHED)
+  assert d.go(60.) == RIGHT and d.atc.any_line
+  d.stock = (DASHED, SOLID)
+  d.go(60.)
+  assert not d.atc.any_line
+  d.view, d.stock = RoadView(3, 3), (DASHED, DASHED)      # the count goes first
+  d.go(60.)
+  assert not d.atc.any_line
+
+
+def test_the_next_line_has_to_be_seen_anew():
+  d = Drive()
+  d.info, d.ahead, d.lines, d.view, d.stock = 4, 980., (-1, -1), RoadView(), (DASHED, DASHED)
+  assert d.go(60.) == RIGHT and d.atc.any_line
+  d.change(RIGHT)
+  d.stock = (DASHED, SOLID)
+  d.go(10.)
+  assert not d.atc.any_line
+
+
+def test_two_lanes_to_the_exit_in_time():
+  """As on 2026-12-31 20:05: 76 km/h, two lanes to go, somebody beside for six seconds"""
+  d = Drive(76.)
+  d.info, d.ahead, d.lines, d.view, d.stock, d.lanes = 4, 1400., (-1, -1), RoadView(), (DASHED, DASHED), dict(count=4, lanes=(4,))
+  while d.go(5.) != RIGHT or not d.atc.any_line:
+    assert d.ahead > 950.
+  for wait in (6., 0.):                           # 2 s of the lamp, the change, and 2 s until the next one may signal
+    assert d.go(d.v * (2. + wait)) == RIGHT
+    d.changing = RIGHT
+    d.go(d.v * 5.)
+    d.changing = 2 * RIGHT
+    d.go(d.v * 1.5)
+    d.changing = STAY
+    d.go(d.v * 1.5)
+  assert d.ahead > 400.
+
+
+def test_merges_by_the_cars_own_camera_where_the_jetson_does_not_know():
+  d = entrance()
+  d.lines, d.view, d.stock = (-1, -1), RoadView(), (SOLID, SOLID)
+  assert d.go(200.) == STAY
+  d.v = 90. / 3.6
+  assert d.go(1000.) == STAY                                       # a long ramp
+  d.stock = (DASHED, SOLID)
+  assert d.go(10.) == STAY
+  assert d.go(40.) == LEFT and d.atc.merging
+  d.lines = (SOLID, SOLID)                                         # what the Jetson sees counts more
+  assert d.go(20.) == STAY and not d.atc.merging
+  d.lines, d.view = (-1, -1), RoadView(colored=(True, False))
+  assert d.go(20.) == STAY and not d.atc.merging
+
+
+def test_does_not_merge_long_after_the_junction():
+  d = entrance()
+  d.lines, d.view, d.stock = (-1, -1), RoadView(), (SOLID, SOLID)
+  d.go(200.)
+  d.v = 90. / 3.6
+  d.go(1500.)
+  d.stock = (DASHED, SOLID)
+  assert d.go(100.) == STAY
+
+
+def test_merges_over_a_double_line_with_the_motorway_behind_it():
+  def ramp(before=6.):                                             # 2026-12-31 20:07: solid beyond, dashed on our side, read as two solid ones
+    d = entrance()
+    d.v, d.left_edge = 90. / 3.6, before
+    d.go(500.)
+    d.lines, d.view, d.stock, d.left_edge = (SOLID, DASHED), RoadView(double=(True, False)), (SOLID, SOLID), 12.7
+    return d
+  d = ramp()
+  assert d.go(20.) == STAY
+  assert d.go(20.) == LEFT and d.atc.merging
+  d.left_edge = None                                               # not told for a moment
+  assert d.go(25.) == LEFT
+  assert d.go(50.) == STAY
+  for edge in (None, 7.3):                                         # one oncoming lane, and yellow that looks white
+    d = ramp()
+    d.left_edge = edge
+    assert d.go(300.) == STAY
+  d = ramp()
+  d.view = RoadView(1, 2, double=(True, False))                    # the count says: nothing there
+  assert d.go(300.) == STAY
+  d = ramp()
+  d.view = RoadView(colored=(True, False))
+  assert d.go(300.) == STAY
+  d = ramp()
+  assert d.go(40.) == LEFT
+  d.change(LEFT)
+  assert d.go(300.) == STAY                                        # once
+  d = ramp()
+  assert d.go(40.) == LEFT
+  d.view = RoadView(lines=(SOLID, DASHED))                         # a single line again
+  assert d.go(1.5) == STAY and not d.atc.merging
+  d = ramp()
+  assert d.go(40.) == LEFT
+  d.view = RoadView()                                              # not seen
+  assert d.go(20.) == STAY and not d.atc.merging
+  for before in (None, 10.):                                       # a middle lane of the motorway, slow past a junction
+    assert ramp(before).go(300.) == STAY
+  d = Drive(100.)                                                  # on the motorway itself
+  d.view, d.left_edge = RoadView(double=(True, False)), 12.7
+  assert d.go(300.) == STAY
+
+
+def test_what_the_count_says_of_the_first_lane_counts_at_once():
+  d = Drive()
+  d.info, d.ahead, d.view, d.lanes = 3, 900., RoadView(3, 4), dict(count=4, lanes=(1,))
+  assert d.go(60.) == LEFT and d.atc.any_line
+  d.view = RoadView(1, 4)
+  d.go(3.)
+  assert not d.atc.any_line
+
+
+def test_the_cars_own_camera_has_to_tell_it_now():
+  d = entrance()
+  d.lines, d.view, d.stock = (-1, -1), RoadView(), (DASHED, SOLID)
+  assert d.go(60.) == LEFT and d.atc.merging
+  d.stock = None
+  assert d.go(3.) == STAY and not d.atc.merging
+
+
+def test_no_merging_from_a_lane_of_the_motorway():
+  def there(right, view=None):
+    d = entrance()
+    d.v, d.left_edge = 90. / 3.6, 6.
+    d.go(500.)
+    d.lines, d.view, d.stock, d.left_edge = (SOLID, DASHED), view or RoadView(double=(True, False)), (SOLID, right), 12.7
+    return d
+  assert there(SOLID).go(40.) == LEFT
+  assert there(DASHED).go(300.) == STAY                             # a lane to the right, by both
+  assert there(SOLID, RoadView(2, 4, double=(True, False))).go(300.) == STAY
+  d = there(SOLID)
+  assert d.go(40.) == LEFT
+  d.view = RoadView(2, 4, double=(True, False))                     # with the first look that tells
+  assert d.go(1.5) == STAY and not d.atc.merging
+
+
+def test_a_double_line_makes_no_ramp():
+  """The car's own camera takes it for a solid one, also while the Jetson has lost it."""
+  d = Drive(60.)
+  d.lines, d.view, d.stock, d.left_edge = (SOLID, SOLID), RoadView(double=(True, False)), (SOLID, SOLID), 6.
+  d.go(60.)
+  assert not d.atc.ramp
+  d.lines, d.view = (-1, -1), RoadView()
+  d.go(60.)                                                         # 3.6 s
+  assert not d.atc.ramp
+  d.go(60.)
+  assert d.atc.ramp
+
+
+def test_type_for_the_message():
+  atc = HighwayAtc()
+  assert atc.type == "none"
+  atc._say(RIGHT, "", {RIGHT: True})
+  assert atc.type == "highway right any line"
+  atc._say(LEFT, "")
+  assert atc.type == "highway left"
+  atc.merging = True
+  assert atc.type == MERGING == "highway left merging"
+  atc._say(STAY, "")
+  assert atc.type == "none"
