@@ -187,6 +187,44 @@ TURN_EXIT_EASE_PLAN_TAU = 0.3      # s: a next turn seen (up to twice that angle
 TURN_EXIT_EASE_BP = [22. / 3.6, float(np.float32(30. / 3.6))]   # m/s: all of it below, none from 30 km/h
 TURN_EXIT_EASE_MOVE = 0.2          # s from the whole command to nothing at the fastest
 TURN_EXIT_EASE_FREE = 0.1          # s and back
+# The same cars in a faster curve (2026-12-31, user request; log 2efbab7820da0faf 000001b9--da23015271--57, a left ramp at
+# 55-60 km/h, hands off): the request fell from 2.4 to 1.0 m/s^2 in 4 s while the wheel stood at 25 deg. It takes ~1.6 Nm
+# to move this wheel, so the command had to come from 0.5 to 0.15 the other way first, P has only ~0.4 per m/s^2 for that,
+# and the car went ~0.5 m over the line inside the curve for 7 s. So with TurnExitDamp on, while the wheel stands turned
+# further than asked, the command also gathers torque out of the turn (curve_free_step), the more the further it is past
+# (up to CURVE_FREE_MAX). It lets go of it when the wheel moves, the request is met or will be, or the driver steers or
+# holds the wheel in the turn, and gathers nothing new on a request that rises or with the switch off: a wheel on
+# its way in or back out is not what it is for. It takes the command no further against the turn than
+# CURVE_FREE_OTHER_WAY (it leaves one the controller itself has there alone), is not in the PID, and is not there near
+# straight ahead.
+# Replay on 8 wheel models fitted to such curves (gain, friction, sticking; delay and torque rate limits varied), the
+# request answering to where the car goes, 4 curves in which the wheel stuck, 43 runs: 0.30 -> 0.19 m/s^2 past the request
+# on average, less than half the car's width from the inside line for 1.3 s instead of 3.1 (that log: 2.3 s instead of 6.4,
+# and 0.70 m at the closest instead of 0.17). In one run a light wheel that jumps far once it moves came within 0.1 m of
+# the outside line. On made-up banked curves, S-turns and lane changes at 50-100 km/h the car strayed less in nearly all;
+# in lane changes of 3.2-5.6 s at 60-110 km/h (3.5 m), in which the wheel sticks as well, about as far as without.
+# With the logged wheel in 63 min of Bolt steering (110 segments) it was there for 75 s, always in a curve with the wheel
+# past the request. Not checked on the road.
+CURVE_FREE_BP = [35. / 3.6, 45. / 3.6, 90. / 3.6, 110. / 3.6]   # m/s: none, all of it, all of it, none
+CURVE_FREE_TURN_BP = [0.5, 0.8]        # m/s^2 of the wheel's lateral accel: none, all of it; never near straight ahead
+CURVE_FREE_PAST_BP = [0.0, 0.1, 0.15, 0.45]   # m/s^2 the wheel turns more than asked: let go, nothing (both), the full rate
+CURVE_FREE_OVER_BP = [0.0, 0.05]       # the same without the look ahead below: nothing at most, as much as it says
+CURVE_FREE_LEAD = 0.5                  # s the request is looked at ahead of now, at the speed it changes
+CURVE_FREE_LEAD_MAX = 0.15             # m/s^2 of a request on its way down that count at most
+CURVE_FREE_RISE = 0.15                 # m/s^2 per s the request rises again at which nothing more is gathered
+CURVE_FREE_MOVES_DEG = 6.              # deg/s of the wheel, either way, or
+CURVE_FREE_MOVES = 0.5                 # m/s^2 per s of the car's lateral accel by it (over CURVE_FREE_MOVES_TAU s): it moves,
+CURVE_FREE_MOVES_TAU = 0.1             # at 90 km/h from ~3 deg/s; a stuck one is mostly below 0.2
+CURVE_FREE_MOVES_BP = [0.5, 1.0, 2.0]  # times that: it stands (the full rate), nothing more, let go
+CURVE_FREE_STOOD = 0.3                 # s the wheel has to stand for the full rate
+CURVE_FREE_HAND_BP = [0.25, 0.45]      # Nm of the driver into the turn: as much as without, nothing at most (let go)
+CURVE_FREE_HAND_TAU = 0.5              # s in which a hand that gets lighter counts as gone; a heavier one counts at once
+CURVE_FREE_IN = 1.2                    # of the full command per second, gathered while the wheel stands
+CURVE_FREE_OUT = 4.0                   # the same, let go
+CURVE_FREE_OUT_PAST = 10.0             # the same, once the wheel is past centre
+CURVE_FREE_MAX = 0.7                   # of the full command, for a wheel as far past the request as
+CURVE_FREE_MAX_BP = [0.1, 0.6]         # m/s^2: nothing here, all of it here
+CURVE_FREE_OTHER_WAY = 0.4             # of the full command, against the turn: no further than this
 
 
 # Traverse slow turns (2026-12-27, user request after the wheel stood at ~120 deg for 2 s with 177 deg asked, 15 km/h, at
@@ -333,6 +371,24 @@ def turn_exit_damp(v_ego: float, angle: float, rate: float, angle_des: float, an
   past_target = float(np.clip(-ahead / TURN_EXIT_DAMP_EDGE, 0.0, 1.0))
   share = min(1.0, toward_centre + past_target)
   return fade * share * TURN_EXIT_DAMP_K * s * (abs(rate) - TURN_EXIT_DAMP_RATE)
+
+
+def curve_free_step(v_ego: float, desired: float, desired_rate: float, actual: float, moves: float, hand: float) -> tuple[float, float]:
+  """(what the command gathers, of the full command per second, < 0 let go; how much at most) to free a wheel that stands
+  turned further than asked, see CURVE_FREE_BP. Lateral accels in m/s^2 and the request's rate, right positive; how much the
+  wheel moves (1: CURVE_FREE_MOVES_DEG or CURVE_FREE_MOVES) and the driver's torque into the turn it is in (Nm)."""
+  if not all(math.isfinite(x) for x in (v_ego, desired, desired_rate, actual, moves, hand)):
+    return -CURVE_FREE_OUT, 0.0
+  s = sign(actual)
+  over, rising = s * (actual - desired), s * desired_rate
+  past = over - max(rising * CURVE_FREE_LEAD, -CURVE_FREE_LEAD_MAX)   # all of a request on its way up again
+  share = float(np.interp(v_ego, CURVE_FREE_BP, [0.0, 1.0, 1.0, 0.0]) * np.interp(abs(actual), CURVE_FREE_TURN_BP, [0.0, 1.0])
+                * np.interp(hand, CURVE_FREE_HAND_BP, [1.0, 0.0]))
+  most = share * float(np.interp(past, CURVE_FREE_MAX_BP, [0.0, CURVE_FREE_MAX]) * np.interp(over, CURVE_FREE_OVER_BP, [0.0, 1.0]))
+  step = float(np.interp(past, CURVE_FREE_PAST_BP, [-CURVE_FREE_OUT, 0.0, 0.0, CURVE_FREE_IN]))
+  if step > 0.0:
+    step *= share * float(np.interp(moves, CURVE_FREE_MOVES_BP[:2], [1.0, 0.0]) * np.interp(rising, [0.0, CURVE_FREE_RISE], [1.0, 0.0]))
+  return min(step, float(np.interp(moves, CURVE_FREE_MOVES_BP[1:], [step, -CURVE_FREE_OUT]))), most
 
 
 def turn_exit_hold(s: float, angle: float, rate: float, angle_des: float, des_rate: float, fallen: float) -> float:
@@ -522,6 +578,7 @@ class LatControlTorque(LatControl):
     self.turn_exit_hands = 1.0   # 0 while the driver steers, back to 1 over TURN_EXIT_DAMP_HANDS_FRAMES after
     self.turn_exit_ease_car = self.turn_exit_car and CP.carFingerprint in TURN_EXIT_EASE_CARS
     self.reset_turn_exit_ease()
+    self.reset_curve_free()
     pid_class = FrogPilotWindupPID if self.nnff_frogpilot_parity else PIDController
     self.pid = pid_class(self.torque_params.kp, self.torque_params.ki,
                          k_f=self.torque_params.kf, pos_limit=self.steer_max, neg_limit=-self.steer_max)
@@ -705,6 +762,41 @@ class LatControlTorque(LatControl):
     self.exit_steer, self.exit_off = steer, off
     return 1.0 - max((1.0 - TURN_EXIT_EASE_HOLD_MIN) * off[0], onward * off[1])   # asked for: at once, whatever went before
 
+  def reset_curve_free(self):
+    self.curve_free = 0.0    # gathered against a wheel that stands too far in a curve (left positive), see CURVE_FREE_BP
+    self.curve_stood = 0.0   # s the wheel has stood by now, CURVE_FREE_STOOD at most
+    self.curve_rate = 0.0    # deg/s of the wheel over CURVE_FREE_MOVES_TAU
+    self.curve_hand = 0.0    # Nm of the driver into the turn, see CURVE_FREE_HAND_TAU
+
+  def curve_free_part(self, CS, VM, steer: float, desired: float, actual: float) -> float:
+    """What to add to the command (left positive) to free a wheel that stands too far in a curve, see CURVE_FREE_BP."""
+    out = 1.0 if actual > 0.0 else -1.0   # out of the turn: left (1) in a right one, lateral accels are right positive
+    rate, hand, moves = CS.steeringRateDeg, -out * CS.steeringTorque, math.nan
+    if math.isfinite(rate) and math.isfinite(hand) and math.isfinite(CS.vEgo):
+      self.curve_rate += (rate - self.curve_rate) * DT_CTRL / (CURVE_FREE_MOVES_TAU + DT_CTRL)
+      self.curve_hand = max(hand, self.curve_hand + (hand - self.curve_hand) * DT_CTRL / (CURVE_FREE_HAND_TAU + DT_CTRL))
+      accel_rate = VM.calc_curvature(math.radians(self.curve_rate), CS.vEgo, 0.0) * CS.vEgo ** 2
+      moves = max(abs(rate) / CURVE_FREE_MOVES_DEG, abs(accel_rate) / CURVE_FREE_MOVES)
+    step, most = curve_free_step(CS.vEgo, desired, self.desired_accel_rate, actual, moves, self.curve_hand)
+    if CS.steeringPressed or not moves < CURVE_FREE_MOVES_BP[2]:
+      self.curve_stood = 0.0
+    else:
+      self.curve_stood = min(max(self.curve_stood + (DT_CTRL if moves < 1.0 else -2.0 * DT_CTRL), 0.0), CURVE_FREE_STOOD)
+    if CS.steeringPressed:
+      step = -CURVE_FREE_OUT
+    elif step > 0.0:   # nothing new once the switch is off
+      step *= self.curve_stood / CURVE_FREE_STOOD if self.turn_exit_on else 0.0
+    size = abs(self.curve_free)
+    if size > 0.0 and self.curve_free * actual <= 0.0:   # gathered in a turn the other way: the wheel is past centre already
+      out = math.copysign(1.0, self.curve_free)
+      size = max(size - CURVE_FREE_OUT_PAST * DT_CTRL, 0.0)
+    else:
+      size = min(max(size + step * DT_CTRL, 0.0), max(most * self.turn_exit_share, size - CURVE_FREE_OUT * DT_CTRL))
+    # no further against the turn than CURVE_FREE_OTHER_WAY, and nothing on top of a command already there: not gathered either
+    size = min(size, max(0.0, CURVE_FREE_OTHER_WAY - out * steer))
+    self.curve_free = out * size
+    return self.curve_free
+
   def update(self, active, CS, VM, params, steer_limited_by_controls, desired_curvature, CC, curvature_limited, model_data=None):
     self.frame += 1
     if self.frame % 100 == 0:
@@ -761,6 +853,7 @@ class LatControlTorque(LatControl):
       self.desired_curvature_rate = 0.0
       self.desired_curvature_climb = 0.0
       self.reset_turn_exit_ease()
+      self.reset_curve_free()
     else:
       push_error, push_fade, easing = 0.0, 1.0, False
       hold_toward, hold_step, hold_most = 0.0, 0.0, 0.0
@@ -986,6 +1079,8 @@ class LatControlTorque(LatControl):
         steer += self.low_speed_hold
       if share > 0.0:
         steer = float(np.clip(steer - damp, -self.steer_max, self.steer_max))
+      if self.turn_exit_ease_car:
+        steer += self.curve_free_part(CS, VM, steer, desired_lateral_accel, actual_lateral_accel)
       full = steer
       if self.turn_exit_ease_car:   # last, on the finished command: nothing before it knows of it
         planned = self.planned_angles(CS, VM, params.roll, model_data)
