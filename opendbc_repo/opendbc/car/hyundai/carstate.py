@@ -1192,13 +1192,13 @@ class CarState(CarStateBase):
   def _read_op_int(self, key, default):
     try:
       return self.op_params.get_int(key)
-    except (KeyError, AssertionError, TypeError, ValueError):
+    except Exception:
       return default
 
   def _read_op_bool(self, key, default):
     try:
       return bool(self.op_params.get_bool(key))
-    except (KeyError, AssertionError, TypeError, ValueError):
+    except Exception:
       return default
 
   def _read_vehicle_navi_curve_params(self):
@@ -1223,7 +1223,7 @@ class CarState(CarStateBase):
     self.vehicleNaviCurveControlEnd = max(0.0, float(raw_ctrl_end))
     signals = getattr(self, "fork_signals", None)
     if signals is not None:
-      route_drive = self._read_op_bool("VNaviRouteDrive", False) or self._read_op_bool("VehicleNaviRouteDrive", False)
+      route_drive = self._read_op_bool("VNaviRouteDrive", False)
       if not route_drive:
         self.fork_receiver = None
       elif self.fork_receiver is None:
