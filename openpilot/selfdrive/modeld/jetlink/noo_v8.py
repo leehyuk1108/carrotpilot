@@ -24,6 +24,9 @@ MAX_DISTANCE = 3000.  # m. ssikssik gives the model no maneuver farther away; at
 RIGHT, LEFT = 10, 15  # Valhalla commands
 RIGHT_TURNS, TURNS = (10, 11), (10, 11, 14, 15)  # sharp ones as well
 FRESH = .15  # s
+# s: how far ahead the end of a picture may lie. It is the start and a fixed readout (22.85 ms at the most, camerad/sensors), and a C3X
+# has the picture up to 12 ms before that. Without this such a frame got no route: 222 of 1200 in a Bolt on 2026-12-31.
+EARLY = .025
 
 TEMPORAL = np.array([0.48050146064319915, 0.5469436517943339, -0.06951101132545222])
 RECOVERY = np.array([0.9493300703876095, 1.4046784858802928, 0.022967464797489144, 0.8572981610407735, -1.5345514021347118])
@@ -321,7 +324,10 @@ def camera_clock():
 def motion(sm, camera):
   """How the car moves with this frame, or None where a right turn cannot be followed. The model gets no route then either."""
   now, cs = time.monotonic(), sm['carState']
-  ages = [camera_clock() - camera.timestamp_eof * 1e-9]
+  picture = camera_clock() - camera.timestamp_eof * 1e-9
+  if picture < -EARLY:
+    return None
+  ages = [max(0., picture)]
   for service in ('carState', 'carControl'):
     if not (sm.valid[service] and sm.alive[service]):
       return None
