@@ -194,6 +194,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     autoLaneChangePosts @156;  # carrot: ... turned its change back, as posts stand in the way (meta.autoLaneChangePosts)
     autoLaneChangePostsAhead @157;  # carrot: ... and cannot turn its change back from posts in the way (meta.autoLaneChangePosts): critical with sound
     pandaCanFault @158;  # Hyundai/Kia: a CAN bus of the panda keeps failing for 0.5 s (selfdrived/vehicle_faults.py)
+    modelLaneChange @159;  # carrot: the driving model moves over to the next lane on its own (modelV2.meta.modelLaneChange)
     autoLaneChangeWaiting @155;  # carrot: ... and waits, as somebody is beside or behind on that side (meta.autoLaneChangeWaits)
   }
 }
@@ -1152,6 +1153,7 @@ struct ModelDataV2 {
     laneChangeBsmAbort @29 :LaneChangeDirection;  # carrot: the side desire_helper turned a lane change back from for its blind-spot signal (LaneChangeBsmAbort), for 3 s or until a new lane change or turn; none otherwise
     autoLaneChange @35 :LaneChangeDirection;  # carrot: the side AutoTurnControl 4 signals for and is about to change to; none once it does
     autoLaneChangePosts @37 :Bool;  # carrot: posts stand in the way of AutoTurnControl 4's change: laneChangeBsmAbort was for them; without one it goes on, and the driver has to steer
+    modelLaneChange @38 :LaneChangeDirection;  # carrot: the side the model moves over to on its own, asked by nobody (desire_lib/model_lane_move.py)
     autoLaneChangeWaits @36 :Bool;  # carrot: ... it waits for a car on that side (blind-spot signal, radar or the look through the window)
 
     deprecated :group {

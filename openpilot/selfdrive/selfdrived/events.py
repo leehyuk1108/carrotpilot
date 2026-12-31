@@ -371,6 +371,15 @@ def auto_lane_change_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.Su
     Priority.LOW, VisualAlert.none, AudibleAlert.none, .2)   # its sound: audioLaneChange, once
 
 
+def model_lane_change_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  side = "왼쪽" if str(sm['modelV2'].meta.modelLaneChange) == "left" else "오른쪽"
+  return Alert(
+    "모델이 곧 차선을 변경합니다",
+    f"{side} 차로로 옮겨요",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlert.none, .2)   # its sound: audioLaneChange, once
+
+
 def below_steer_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   return Alert(
     tr("Steer Assist Unavailable Below {speed}").format(speed=get_display_speed(CP.minSteerSpeed, metric)),
@@ -919,6 +928,10 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   # AutoTurnControl 4 (desire_lib/highway_lane.py): the lamp flashes, the change comes next, or waits for a car on that side.
   EventName.autoLaneChange: {
     ET.WARNING: auto_lane_change_alert,
+  },
+  # The driving model goes over to the next lane on its own (desire_lib/model_lane_move.py): the lamp flashes from the same moment on.
+  EventName.modelLaneChange: {
+    ET.WARNING: model_lane_change_alert,
   },
   EventName.autoLaneChangeWaiting: {
     ET.WARNING: Alert(

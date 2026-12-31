@@ -137,6 +137,23 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 - BSM can be late for a fast car. A car without BSM waits only for what its radar tells of. If that looks ahead only, the car changes lanes without knowing of anybody right beside or behind it. Always look for yourself. (The Jetson's look for cars through the windows in the driver camera's picture was removed on 2026-12-30: in real drives it was on for an eighth of the time the car's BSM was, and at night the camera shows next to nothing of what is outside.)
 - It does not choose a lane at toll gates.
 
+### When the model moves over on its own (no setting)
+
+Added 2026-12-31. The driving model sometimes goes over to the next lane with no lever and no request, for example into a left-turn pocket while driving with NoO. **"모델이 곧 차선을 변경합니다"** ("the model is about to change lanes") then shows for up to 4 seconds with one sound, and a GM car with an OBD dongle and the turn-signal hold (`ObdTurnSignalHold`) flashes that side from the same moment. It only tells: steering is not changed.
+
+**When**: all of this for 0.3 seconds.
+
+- The model's path 3 seconds ahead (15-50 m) has left its place in the lane by more than **0.8 m**, if the route's next turn is within 300 m and to the same side. Otherwise by more than **1.2 m**.
+- The path runs along the road. More than 8 degrees off the lane line counts as a turn and is not announced.
+- There is room for a lane (2.2 m) between the line on that side and the road edge.
+- openpilot steers, at 15 km/h or more, with no turn signal, hazards, lane change or turn asked for, and no hand on the wheel in the last 2 seconds.
+
+**When it ends**: once the path has stayed in the lane for 1 second (3 seconds at least, 8 at most). At once with the lever, a push against it, or when openpilot stops steering.
+
+- It does not look for a car beside you. It is no lane-change request but a notice of what the model is already doing, so it cannot hold it back either. Watching the surroundings is up to the driver.
+- Hyundai, Kia and other cars only get the message. They read a lamp that is lit for them as the lever, which could start a lane change, so it is not lit there.
+- Checked: 167 minutes of Traverse drives replayed (openpilot steered for 42 of them), and it came on twice. Going into a left-turn pocket it came on about 3 seconds before the wheels reached the line; ahead of a right turn the driver took over 0.8 seconds later. **Not yet checked on the road.**
+
 ### `AutoTurnControlRightLaneChange` — lane change ahead of a right turn or fork
 
 Brought in from ajouatom `carrot-wip` on 2026-12-30. Off (`0`) by default, and **not yet checked on the road.** 0-2000 m in steps of 50 m. With `AutoTurnControl` 1 or 2 the car moves to the right by itself, one lane at a time, from this far before a right turn or a fork to the right in the navigation guidance. The distance is as set where the navigation says the road is a motorway, an urban expressway or a road for motor vehicles, and at most 500 m on any other road.

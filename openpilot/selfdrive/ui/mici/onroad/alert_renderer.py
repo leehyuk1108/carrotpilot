@@ -224,9 +224,9 @@ class AlertRenderer(Widget):
     alert, _ = self._pending_presentation
     return alert or self._prev_alert, alert is None
 
-  def _auto_side(self) -> IconSide:
+  def _auto_side(self, field='autoLaneChange') -> IconSide:
     try:
-      side = str(ui_state.sm['modelV2'].meta.autoLaneChange)
+      side = str(getattr(ui_state.sm['modelV2'].meta, field))
     except (KeyError, AttributeError):
       side = 'none'
     # (fading out, the message is over)
@@ -253,8 +253,8 @@ class AlertRenderer(Widget):
       icon_margin_x = 2
       icon_margin_y = 5
 
-    elif event_name in ('autoLaneChange', 'autoLaneChangeWaiting'):   # no lever: the side is in the message
-      icon_side = self._auto_side()
+    elif event_name in ('autoLaneChange', 'autoLaneChangeWaiting', 'modelLaneChange'):   # no lever: the side is in the message
+      icon_side = self._auto_side('modelLaneChange' if event_name == 'modelLaneChange' else 'autoLaneChange')
       waits = event_name == 'autoLaneChangeWaiting'
       if icon_side == IconSide.left:
         txt_icon = self._txt_blind_spot_left if waits else self._txt_turn_signal_left
@@ -396,7 +396,7 @@ class AlertRenderer(Widget):
     elif event_name == 'clampSteerActive':
       bg_height = small_alert_height
     elif event_name in ('laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort', 'autoLaneChange', 'autoLaneChangeWaiting',
-                        'autoLaneChangePosts'):
+                        'autoLaneChangePosts', 'modelLaneChange'):
       bg_height = medium_alert_height
     else:
       bg_height = int(self._rect.height)

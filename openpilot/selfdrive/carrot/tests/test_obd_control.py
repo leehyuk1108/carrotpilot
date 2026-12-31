@@ -684,6 +684,38 @@ def test_hold_rule_follows_the_lane_change_and_the_lever():
   assert h.update(None, car()) is None and h.update(model("laneChangeLeft"), None) is None   # stale input
 
 
+def own_move(side, **kw):
+  m = model(**kw)
+  m.meta.modelLaneChange = side
+  return m
+
+
+def test_hold_rule_lights_the_side_the_model_goes_over_to_on_its_own():
+  h = oc.LaneChangeHold()
+  assert h.update(own_move("left"), car()) == "left" and h.update(own_move("right"), car()) == "right"
+  assert h.update(own_move("none"), car()) is None
+  assert h.update(own_move("left"), car(left=True)) is None and h.waiting == "left"   # the lever's own flashes, then ours
+  assert h.update(own_move("left"), car(right=True)) is None and h.waiting is None
+  assert h.update(own_move("left"), car(hazard=True)) is None
+  assert h.update(own_move("left"), car(lamps=False)) is None
+  assert h.update(own_move("left", hold="right"), car()) == "right"           # what was asked for goes first
+  assert h.update(own_move("left", desire="laneChangeRight"), car()) == "right"
+
+
+def test_the_models_own_lane_change_flashes_from_the_first_frame_and_gives_the_lamps_back(tmp_path):
+  r = turn_rig(tmp_path)
+  run_for(r, 1.0, own_move("none"), car())
+  assert r.ctl.turn_side is None
+  run_for(r, 0.1, own_move("left"), car())
+  assert r.ctl.turn_side == "left"
+  run_for(r, 3.0, own_move("left"), car())
+  assert r.ctl.turn_side == "left"
+  let_go(r)
+  off = turn_rig(tmp_path / "off", params=dict(ObdTurnSignalHold=False))
+  run_for(off, 1.0, own_move("left"), car())
+  assert off.ctl.turn_side is None
+
+
 def test_hold_rule_lets_go_once_the_car_is_in_the_new_lane():
   h = oc.LaneChangeHold()
   frames = [(1.7, 1.8), (0.8, 2.7), (0.3, 3.2), (3.3, 0.2)]   # line 1 comes to the centre, then the model relabels

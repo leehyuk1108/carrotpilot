@@ -27,6 +27,7 @@ from openpilot.selfdrive.car.stock_lane_markings import stock_lane_sample_fresh
 from openpilot.selfdrive.carrot.road_view import road_view
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.modeld.device_status import DeviceStatus
+from openpilot.selfdrive.controls.lib.desire_lib.model_lane_move import ModelLaneMove
 from openpilot.selfdrive.controls.lib.desire_lib.pass_nudge import PassNudge
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.controls.lib.longcontrol_bolt_acc_pedal import bolt_acc_pedal_long_actuator_delay
@@ -745,6 +746,7 @@ def main(demo=False):
 
   DH = DesireHelper()
   DH.pass_nudge = PassNudge.for_car(CP, sm, params)
+  lane_move = ModelLaneMove()
   DH.right_ahead.sensors = CP.enableBsm and not CP.radarUnavailable
 
   frame = 0
@@ -1004,6 +1006,10 @@ def main(demo=False):
       modelv2_send.modelV2.meta.leverTurn = DH.lever_turn
       modelv2_send.modelV2.meta.laneChangeBsmAbort = DH.bsm_abort_alert
       modelv2_send.modelV2.meta.autoLaneChange = DH.auto_change
+      route = sm['carrotMan'] if sm.seen['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5 else None
+      modelv2_send.modelV2.meta.modelLaneChange = lane_move.update(
+        modelv2_send.modelV2, car_state, sm['carControl'].latActive and model_output_valid, DH.nobody_asks,
+        0 if route is None else route.xTurnInfo, 0. if route is None else route.xDistToTurn) or 'none'
       modelv2_send.modelV2.meta.autoLaneChangeWaits = DH.auto_change_waits
       modelv2_send.modelV2.meta.autoLaneChangePosts = DH.posts_ahead or DH.bsm_abort_posts and DH.bsm_abort_alert != log.LaneChangeDirection.none
       drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state

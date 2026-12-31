@@ -675,6 +675,13 @@ class DesireHelper:
   # ─────────────────────────────────────────────
   # main update
   # ─────────────────────────────────────────────
+  @property
+  def nobody_asks(self) -> bool:
+    """No lane change and no turn is asked for, waits, goes on or was just turned back (ModelLaneMove)"""
+    none = LaneChangeDirection.none
+    return self.lane_change_state == LaneChangeState.off and self.turn_direction == TurnDirection.none and \
+      self.desire == log.Desire.none and none == self.blinker_hold_direction == self.auto_change == self.bsm_abort_alert
+
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *, stock_sample_fresh=False,
              carrot_fresh=False, radar_fresh=False, road_view=None):
     """carrot_fresh: carrotMan is alive (a route request must not outlive it); radar_fresh: so is radarState;

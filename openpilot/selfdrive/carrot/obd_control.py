@@ -645,6 +645,9 @@ class LaneChangeHold:
     if self.drift is not None and requested in ("left", "right") and requested != change:
       self.reset()   # the next change goes the other way
     side = requested if requested in ("left", "right") else change
+    if side is None:   # the driving model moves over on its own (desire_lib/model_lane_move.py)
+      own = str(getattr(md.meta, "modelLaneChange", "none"))
+      side = own if own in ("left", "right") else None
     if driver_signal(cs):
       self.waiting = side if side is not None and side == lever_side(cs) else None
       return None   # the BCM is flashing lamps for the driver (or the lamp frame is stale): leave them to it

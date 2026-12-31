@@ -432,6 +432,13 @@
       "titleFontPx": 56,
       "subtitleFontPx": 36
     },
+    "EVENTS.modelLaneChange.WARNING": {
+      "eventName": "modelLaneChange",
+      "eventType": "WARNING",
+      "source": "EVENTS",
+      "titleFontPx": 42,
+      "subtitleFontPx": 34
+    },
     "EVENTS.laneChange.WARNING": {
       "eventName": "laneChange",
       "eventType": "WARNING",
