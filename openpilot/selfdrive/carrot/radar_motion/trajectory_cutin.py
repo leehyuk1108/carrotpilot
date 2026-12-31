@@ -188,6 +188,7 @@ class TrajectoryCutInEstimate:
   entry_withdrawn: bool = False
   paired_body_entry: bool = False
   stationary_pair_alias: bool = False
+  closing_merge: bool = False
 
   @property
   def identity(self) -> tuple[str, int, int]:
@@ -1287,6 +1288,8 @@ class TrajectoryCutInDetector:
       # sufficient evidence that an otherwise parallel vehicle is entering.
       paired_front_entry_ahead = False
       stationary_pair_alias = False
+      front_inward_rate = 0.0
+      front_progress = 0.0
       if point.source.startswith("corner") and cross_sensor_point is not None:
         front_inward = _reported_inward_speed(
           cross_sensor_point, front_projection, yaw_rate_rad_s,
@@ -1294,7 +1297,7 @@ class TrajectoryCutInDetector:
         # Front velocity is often heavily filtered. Its own position history
         # can corroborate entry once displacement exceeds the range-dependent
         # lateral noise floor; corner history alone cannot supply this vote.
-        front_rate, _, front_progress, _, _, front_direction, _ = front_motion
+        front_rate, front_inward_rate, front_progress, _, _, front_direction, _ = front_motion
         if (
           len(state.front_observations) >= 3
           and front_progress >= 0.75 * front_lateral_noise_floor_m(cross_sensor_point.d_rel)
@@ -1520,6 +1523,26 @@ class TrajectoryCutInDetector:
         )
       )
 
+      closing_merge = (
+        common_ok and not non_cutin_side_motion and not entry_withdrawn
+        and not passing_before_overlap and not current_overlap
+        and v_ego >= 22.0 and 15.0 <= point.d_rel <= 50.0
+        and point.v_rel <= -8.0 and closing_time_s <= 3.2
+        and point.source.startswith("corner") and point.measured
+        and cross_sensor_point is not None and cross_sensor_point.measured
+        and cross_sensor_point.source == "frontRadar" and cross_sensor_point.v_rel <= -8.0
+        and cross_sensor_point.v_lead > MIN_MOVING_VLEAD_MPS
+        and side * front_projection.d_path > 0.0
+        and history_s >= 0.75 and recent_abs_yaw_max < 0.025
+        and inward_progress >= 0.20 and short_inward_progress >= 0.10
+        and direction_consistency >= 0.85 and reported_inward >= 0.35
+        and abs(point.y_rel) <= 5.0 and abs(cross_sensor_point.y_rel) <= 5.0
+        and abs(point.d_rel - cross_sensor_point.d_rel) <= 3.0
+        and front_inward_rate >= 0.40 and front_progress >= front_lateral_noise_floor_m(cross_sensor_point.d_rel)
+        and (paired_front_entry_ahead or vision_supported)
+        and time_to_overlap_s is not None and time_to_overlap_s <= closing_time_s
+      )
+
       raw_risk = (
         common_ok
         and not non_cutin_side_motion
@@ -1648,6 +1671,7 @@ class TrajectoryCutInDetector:
         entry_withdrawn=entry_withdrawn,
         paired_body_entry=paired_body_entry,
         stationary_pair_alias=stationary_pair_alias,
+        closing_merge=closing_merge,
       ))
 
     for key, state in tuple(self._tracks.items()):

@@ -535,6 +535,7 @@ class DPathRadarOutput:
   leads_left2: tuple[dict[str, Any], ...]
   leads_right2: tuple[dict[str, Any], ...]
   lead_cutin_risk: dict[str, Any] | None
+  closing_merge: bool = False
 
 
 class RadarLeadDynamics:
@@ -1313,6 +1314,7 @@ class DPathRadarController:
     candidates: list[DPathLeadCandidate] = []
     confirmed_cutin_leads: list[dict[str, Any]] = []
     risk_leads: list[dict[str, Any]] = []
+    closing_merge = False
     self._same_row_suppressed_until = {
       identity: until_s
       for identity, until_s in self._same_row_suppressed_until.items()
@@ -1385,6 +1387,8 @@ class DPathRadarController:
         ),
         entry_horizon_s=estimate.time_to_overlap_s,
       )
+      if self.cut_in_sensitivity > 0 and can_compete and estimate.closing_merge:
+        closing_merge = True
       detected_cutin = (
         self.cut_in_sensitivity > 0
         and estimate.confirmed_cutin
@@ -1655,4 +1659,5 @@ class DPathRadarController:
       leads_left2=self._pick_two(leads_left),
       leads_right2=self._pick_two(leads_right),
       lead_cutin_risk=lead_cutin_risk,
+      closing_merge=closing_merge,
     )

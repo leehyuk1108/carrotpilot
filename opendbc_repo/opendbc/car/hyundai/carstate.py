@@ -260,6 +260,10 @@ CANFD_CAMERA_TX_MESSAGES = (
 )
 CANFD_CAMERA_FIRST_FRAME_MAX_AGE_NS = 150_000_000
 TRAILER_DISCONNECT_GRACE_FRAMES = int(5.0 / DT_CTRL)
+ROUNDABOUT_HOLD_FRAMES = int(20.0 / DT_CTRL)
+ROUNDABOUT_MAX_SPEED = 60 * CV.KPH_TO_MS
+TUNNEL_NOTICE_FRAMES = int(60.0 / DT_CTRL)
+MOTORWAY_CONFIRM_FRAMES = int(3.0 / DT_CTRL)
 EV_MODE_STATUS_TIMEOUT_NS = 500_000_000
 LEGACY_LFA_BUTTON_ADDR = 0x391
 LEGACY_CRUISE_BUTTON_ALT_ADDR = 0x3EF
@@ -411,6 +415,11 @@ class CarState(CarStateBase):
     self.adrv_0x1ea = None
     self.adrv_0x160 = None
     self.ccnc_0x162 = None
+    self.ccnc_signs_prev, self.roundabout_frames = 0, 0
+    self.tunnel_notice_frames, self.tunnel_banned = 0, False
+    self.motorway_frames = 0
+    self.roundabout_hold_enabled = True
+    self.tunnel_hold_enabled = True
     self.canfd_wrapped_navi = CP.carFingerprint == CAR.KIA_PV5
     self.canfd_ev4_navi = CP.carFingerprint == CAR.KIA_EV4
     self.gv80_navi = CP.carFingerprint == CAR.GENESIS_GV80
@@ -3273,6 +3282,32 @@ class CarState(CarStateBase):
     self.vehicleNaviEvents.sort(key=lambda event: event["target"])
     self.vehicleNaviEvents = self.vehicleNaviEvents[:VEHICLE_NAVI_MAX_EVENTS]
 
+  def _update_roundabout(self, ret):
+    signs = self.ccnc_0x162.get("SIGNS", 0) if self.ccnc_0x162 is not None else 0
+    if signs == 24 and self.ccnc_signs_prev != 24:
+      self.roundabout_frames = ROUNDABOUT_HOLD_FRAMES
+    self.ccnc_signs_prev = signs
+    self.roundabout_frames = max(self.roundabout_frames - 1, 0)
+    ret.naviRoundabout = bool(self.roundabout_hold_enabled and self.roundabout_frames > 0 and ret.vEgo < ROUNDABOUT_MAX_SPEED)
+
+  def _update_tunnel(self, ret, *, hda_fresh=True, sign_fresh=True, legacy_hold=False):
+    signs = self.ccnc_0x162.get("SIGNS", 0) if sign_fresh and self.ccnc_0x162 is not None else 0
+    self.tunnel_notice_frames = TUNNEL_NOTICE_FRAMES if signs == 16 else max(self.tunnel_notice_frames - 1, 0)
+    tunnel = hda_fresh and self.hda_info_4a3 is not None and self.hda_info_4a3.get("TunnelExist", 0) > 0
+    if not tunnel:
+      self.tunnel_banned = False
+    elif self.tunnel_notice_frames > 0:
+      self.tunnel_banned = True
+    ret.naviTunnel = bool(self.tunnel_hold_enabled and (self.tunnel_banned or (tunnel and legacy_hold)))
+
+  def _update_motorway(self, cp, ret):
+    timestamp = self._vehicle_navi_message_timestamp(cp, self.hda_info_msg)
+    age = getattr(cp, "_last_update_nanos", timestamp) - timestamp
+    motorway = (timestamp > 0 and 0 <= age <= VEHICLE_NAVI_POSITION_TIMEOUT_NS and
+                self.hda_info_4a3 is not None and int(self.hda_info_4a3.get("LinkClass", 0)) == 1)
+    self.motorway_frames = self.motorway_frames + 1 if motorway else 0
+    ret.naviMotorway = bool(self.motorway_frames >= MOTORWAY_CONFIRM_FRAMES)
+
   def _update_vehicle_navi_events(self, cp, ret, speed_limit_cam, cp_alt=None):
     hda_state = self._vehicle_navi_hda_state(cp)
     camera_active = self._update_vehicle_navi_events_and_speed(cp, ret, speed_limit_cam, cp_alt, hda_state)
@@ -3598,6 +3633,19 @@ class CarState(CarStateBase):
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 
     self._sync_vehicle_navi_segment_road_class()
+    if getattr(getattr(self, "CP", None), "carFingerprint", None) not in HKG_EXCLUDED_FINGERPRINTS:
+      sign_ts = (self._vehicle_navi_message_timestamp(self.cp_cam, "CCNC_0x162")
+                 if getattr(self, "cp_cam", None) is not None and self.ccnc_0x162 is not None else 0)
+      sign_fresh = sign_ts > 0 and 0 <= now_ns - sign_ts <= CANFD_CAMERA_FIRST_FRAME_MAX_AGE_NS
+      if sign_fresh or getattr(self, "roundabout_frames", 0) > 0:
+        self._update_roundabout(ret)
+      self._update_tunnel(
+        ret,
+        hda_fresh=hda_fresh,
+        sign_fresh=sign_fresh,
+        legacy_hold=bool(getattr(self, "gv80_navi", False) and alt_navi_arch and self.ccnc_0x162 is None and link_class in (1, 2, 3, 5)),
+      )
+      self._update_motorway(cp, ret)
     segment_age = now_ns - self.vehicleNaviSegmentTimestamp
     ret.vehicleNaviControlledAccessRoad = hda_fresh and (
       link_class == 1 or
@@ -4018,6 +4066,9 @@ class CarState(CarStateBase):
       if front is not None:
         ret.leftBlindspot |= front[0]
         ret.rightBlindspot |= front[1]
+      if self.adrv_0x161 is not None and self.CP.carFingerprint not in HKG_EXCLUDED_FINGERPRINTS:
+        ret.leftBlindspot |= bool(self.adrv_0x161.get("BCA_LEFT", 0) > 0)
+        ret.rightBlindspot |= bool(self.adrv_0x161.get("BCA_RIGHT", 0) > 0)
 
     prev_main_buttons = self.main_buttons[-1]
     if self.cruise_buttons_alt2 is not None:

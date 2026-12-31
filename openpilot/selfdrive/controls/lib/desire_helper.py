@@ -120,7 +120,8 @@ class ReturnGate(IntEnum):
 
 
 class DesireHelper:
-  def __init__(self, *, has_rear_bsm: bool = False, require_live_bsm: bool = False):
+  def __init__(self, *, has_rear_bsm: bool = False, require_live_bsm: bool = False,
+               boundary_indicator_supported: bool = False):
     self.has_rear_bsm = has_rear_bsm
     self.require_live_bsm = require_live_bsm
     self.params = Params()
@@ -181,14 +182,16 @@ class DesireHelper:
     self.crossing = LaneCrossing()
     self.blinker_hold_direction = LaneChangeDirection.none  # modelV2.meta.laneChangeBlinkerHold
     self.lever_turn = False  # modelV2.meta.leverTurn: the turn desire comes from a latched lever
-    self.boundary_indicator_supported = False
+    self.boundary_indicator_supported = bool(boundary_indicator_supported)
     self.auto_blinker_mode = 0
     self.boundary_indicator_enabled = False
     self.manual_turn_indicator_enabled = False
     self.model_desire_indicator_enabled = False
     self.model_path_indicator_enabled = False
     self.manual_indicator_minimum = MANUAL_INDICATOR_MIN_SPEED
-    self.boundary_indicator = BoundaryIndicator()
+    journal = read_json(RUNTIME / 'boundary-indicator.json', {}) if self.boundary_indicator_supported else None
+    self.boundary_indicator = BoundaryIndicator(journal, minimum_speed=MANUAL_INDICATOR_MIN_SPEED)
+    self.indicator_journal_time = 0.0
     self.model_indicator = ModelIndicator()
     self.signal_echo = AutoSignalEcho()
     self.auto_turn_signal = LaneChangeDirection.none
@@ -300,6 +303,7 @@ class DesireHelper:
         self.manual_turn_indicator_enabled = lamp_mode and self.params.get_bool("ManualTurnIndicator")
         self.model_desire_indicator_enabled = lamp_mode and self.params.get_bool("ModelDesireIndicator")
         self.model_path_indicator_enabled = lamp_mode and self.params.get_bool("ModelPathIndicator")
+        self._sync_indicator_journal()
       except Exception:
         pass
       try:
@@ -336,6 +340,21 @@ class DesireHelper:
       self.params_read = True
     elif self.right_ahead.limit and self.frame % 10 == 0:
       self.right_ahead.limit = distance_setting(self.params)   # switched off, it starts nothing more
+
+  def _sync_indicator_journal(self, now: float | None = None) -> None:
+    if not self.boundary_indicator_supported:
+      return
+    journal = read_json(RUNTIME / 'boundary-indicator.json', {})
+    if not isinstance(journal, dict):
+      return
+    stamp = journal.get('time')
+    direction = journal.get('mask', journal.get('direction'))
+    now_s = time.monotonic() if now is None else now
+    if (type(stamp) in (int, float) and math.isfinite(stamp) and
+        self.indicator_journal_time < stamp <= now_s and now_s - stamp < 20 and
+        type(direction) is int and direction in (1, 2, 3)):
+      self.boundary_indicator.own(now_s, direction)
+      self.indicator_journal_time = float(stamp)
 
   def _read_min_speed(self):
     """LaneChangeMinSpeed (km/h) in m/s. Never written, a Params table that predates it, or below 0: the default, not 0

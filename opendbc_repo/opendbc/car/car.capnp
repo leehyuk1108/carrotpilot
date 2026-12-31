@@ -483,6 +483,9 @@ struct CarState {
   ev4RearObjectClear @166 :UInt8;
   rearGapBlocked @167 :UInt8;
   vehicleNaviTurnDistanceUnconfirmed @168 :Bool;
+  naviTunnel @169 :Bool;
+  naviRoundabout @170 :Bool;
+  naviMotorway @171 :Bool;
 
   struct StockHudLanes {
     receivedMonoTime @0 :UInt64;

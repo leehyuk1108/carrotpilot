@@ -434,17 +434,14 @@ class SelfdriveD:
     if self.sm.alive['carrotMan']:
       atc_type = self.sm['carrotMan'].atcType
       if atc_type != self.atc_type_last:
-        if "prepare" not in atc_type and "prepare" in self.atc_type_last: # fork left/right prepare -> fork left/right
+        _turn_dir = {"turn left": log.LaneChangeDirection.left, "turn right": log.LaneChangeDirection.right}.get(atc_type)
+        if _turn_dir is not None:
+          self.events.add(EventName.audioTurn)
+          self.atc_turn_start = time.monotonic_ns()
+          self.atc_turn_direction = _turn_dir
+        elif "prepare" not in atc_type and "prepare" in self.atc_type_last:  # fork left/right prepare -> fork left/right
           if "fork" in atc_type:
             self.events.add(EventName.audioLaneChange)
-        elif "prepare" in atc_type:
-          pass
-        elif "turn" in atc_type and "turn" not in self.atc_type_last:   # fork left/right -> turn left/right
-          self.events.add(EventName.audioTurn)
-          _turn_dir = {"turn left": log.LaneChangeDirection.left, "turn right": log.LaneChangeDirection.right}.get(atc_type)
-          if _turn_dir is not None:
-            self.atc_turn_start = time.monotonic_ns()
-            self.atc_turn_direction = _turn_dir
         self.atc_type_last = atc_type
 
     # A hold handed to the parking brake (display-only session from card, Traverse): a 4 s notice

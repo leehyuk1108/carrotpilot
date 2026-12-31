@@ -745,8 +745,10 @@ def main(demo=False):
   fixed_long_delay = bolt_acc_pedal_long_actuator_delay(CP) is not None
   prev_action = log.ModelDataV2.Action()
 
-  DH = DesireHelper(has_rear_bsm=has_hyundai_auto_overtake_support(CP))
-  DH.boundary_indicator_supported = (CP.brand == 'hyundai' and not CP.passive)
+  DH = DesireHelper(
+    has_rear_bsm=has_hyundai_auto_overtake_support(CP),
+    boundary_indicator_supported=(CP.brand == 'hyundai' and not CP.passive),
+  )
   DH.pass_nudge = PassNudge.for_car(CP, sm, params)
   lane_move = ModelLaneMove()
   DH.right_ahead.sensors = CP.enableBsm and not CP.radarUnavailable
@@ -1041,6 +1043,8 @@ def main(demo=False):
       modelv2_send.modelV2.meta.observedIndicator = _obs.direction if _obs else 0
       modelv2_send.modelV2.meta.observedIndicatorMonoTime = int(DH.model_indicator.request_time * 1e9)
       modelv2_send.modelV2.meta.observedIndicatorSource = DH.model_indicator.reason
+      modelv2_send.modelV2.meta.indicatorIsolationMask = DH.boundary_indicator.blocked
+      modelv2_send.modelV2.meta.indicatorJournalMonoTime = int(DH.indicator_journal_time * 1e9)
       _prep = DH.model_indicator.candidate
       if _prep and not (DH.model_path_indicator_enabled if _prep[1] == 'model_path' else DH.model_desire_indicator_enabled):
         _prep = None

@@ -768,6 +768,7 @@ struct RadarState @0x9a185389d6fdd05f {
   leadsRight2 @20 : List(LeadData);
   leadsCutIn @21 : List(LeadData);
   leadCutInRisk @22 : LeadData;
+  closingMerge @24 : Bool;
 
   struct LeadData {
     dRel @0 :Float32;
@@ -1168,6 +1169,8 @@ struct ModelDataV2 {
     observedIndicatorSource @47 :Text;
     indicatorPrepareDirection @48 :LaneChangeDirection;
     indicatorPrepareSource @49 :Text;
+    indicatorIsolationMask @50 :UInt8;
+    indicatorJournalMonoTime @51 :UInt64;
 
     deprecated :group {
       brakeDisengageProb @2 :Float32;
