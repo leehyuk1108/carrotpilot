@@ -448,6 +448,11 @@ test("a map status answer that arrives after the view closed opens no stream", a
   answers.shift()(allowed); await settle();
   assert.equal(videos.filter((v) => !v.removed).length, 1, "the live answer starts the stream");
   feed.stop();
+  // over remote access it would take the stream from the screen in the car: it does not even ask
+  const opened = videos.length, asked = answers.length, remote = createMapFeed(target, { host, remote: true });
+  remote.start(); await settle();
+  assert.deepEqual([videos.length, answers.length, remote.source()], [opened, asked, null]);
+  remote.stop();
 });
 
 test("cells the driver picks are drawn as picked, this drive's records included", async () => {

@@ -59,7 +59,8 @@ no device, no real tunnel yet. Off by default on every device.
   page has a queue of its own there also without `?navi=1`, so a slow one never holds up the phone app, and it gets the big
   messages compressed all the time, since they go over the comma's LTE. A recorded Traverse minute
   played through the real gate and page took about 80 KB/s (300 MB an hour); over a 28 and a 15 KB/s link no more than
-  11 KB waited. A page that cannot connect tries again at 2, 4, 8
+  11 KB waited. No more is on its way than there is room for, also before the page's first word. The page does not open
+  the navigation map's stream: there is one, and it would be taken from the screen in the car. A page that cannot connect tries again at 2, 4, 8
   and then every 15 s, and does not turn to the raw streams.
 - Every device is a subdomain of one site, so a SameSite=Strict cookie also goes along with requests from another device's
   page. All requests but GET/HEAD and all WebSockets therefore need the exact Origin, and a GET whose `Sec-Fetch-Site` is

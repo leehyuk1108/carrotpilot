@@ -1946,7 +1946,7 @@ export function createPrettyView(options = {}) {
     } catch (_) { /* keep the last slots */ }
     if (slotsOn && mine === slotGeneration) slotTimer = target.setTimeout(pollSlots, 5000);   // one loop per start
   }
-  const mapFeed = options.mapFeed || createMapFeed(target, { host: view });
+  const mapFeed = options.mapFeed || createMapFeed(target, { host: view, remote: !!target.__CARROT_BOOTSTRAP__?.remoteAccess });
   const renderer = new design.Renderer(canvas, { insetTopRight: options.insetTopRight });
   const motion = design.motion?.() || null, own = design.open?.({ target, view, renderer, motion, options }) || null;       // motion: what moves the road and the cars in place of the smoother and the paint
   let theme = (() => { try { return storage(target)?.getItem(design.themeKey) || 'auto'; } catch (_) { return 'auto'; } })();

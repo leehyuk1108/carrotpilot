@@ -298,7 +298,8 @@ class _Outbox:
     # what is on its way: how manieth it is, when it was sent and its size. told: the page says what it has got (an older one does not)
     self.told, self.count, self.sent, self.away = False, 0, deque(), 0
     self.room, self.fastest, self.less = float(ROOM_FIRST), float('inf'), 0
-    self.slow = float('inf') if sparing else -SLOW_S      # sparing: compressed however fast it is
+    # sparing: compressed however fast it is, and never more on its way than there is room for, also before the page's first word
+    self.sparing, self.slow = sparing, float('inf') if sparing else -SLOW_S
     self.free = asyncio.Event()
     self.task = asyncio.create_task(self._run())
 
@@ -340,7 +341,7 @@ class _Outbox:
         await self.ready.wait()
         while self.waiting:
           name = next(iter(self.waiting))
-          while self.told and self.away and self.away + len(self._lean(name, self.waiting[name][0])[0]) > self.room:
+          while (self.told or self.sparing) and self.away and self.away + len(self._lean(name, self.waiting[name][0])[0]) > self.room:
             self.free.clear()
             await asyncio.wait_for(self.free.wait(), SILENT_S)
           data, since = self.waiting.pop(name)
