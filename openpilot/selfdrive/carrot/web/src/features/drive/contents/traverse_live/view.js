@@ -87,13 +87,13 @@ export const CSS = `
 const TEXT = {
   ko: { reset: '↺ 기본 시점', connecting: '연결 중…', receiving: '수신 중', open: '연결됨 · 시동을 켜면 표시', noCan: ' (CAN 없음)',
     idleTitle: '콤마에 연결됨', idleBody: '시동을 켜면 주행 화면이 나옵니다', failTitle: '주행 데이터에 연결하지 못했습니다',
-    failBody: '원격 접속에서는 볼 수 없습니다. 콤마와 같은 망(핫스팟·와이파이)에서 열어 주세요.' },
+    failBody: '인터넷 연결을 확인해 주세요. 원격 접속이면 새로고침해서 다시 로그인해 보세요.' },
   en: { reset: '↺ Reset view', connecting: 'Connecting…', receiving: 'Receiving', open: 'Connected · shows when the car is on', noCan: ' (no CAN)',
     idleTitle: 'Connected to the comma', idleBody: 'The drive view appears when the car is on', failTitle: 'Cannot reach the drive data',
-    failBody: 'Not available over remote access. Open it on the same network as the comma (hotspot or Wi-Fi).' },
+    failBody: 'Check the internet connection. Over remote access, reload the page and log in again.' },
   zh: { reset: '↺ 默认视角', connecting: '正在连接…', receiving: '接收中', open: '已连接 · 车辆启动后显示', noCan: '（无 CAN）',
     idleTitle: '已连接 comma', idleBody: '车辆启动后显示行驶画面', failTitle: '无法连接行驶数据',
-    failBody: '远程访问时不可用。请在与 comma 相同的网络（热点或 Wi-Fi）中打开。' },
+    failBody: '请检查网络连接。远程访问时，请刷新页面并重新登录。' },
 };
 
 function viewText(doc) {
@@ -211,7 +211,7 @@ export function createTraverseLiveView(options = {}) {
     },
     can(frames, t) { st.onCanFrames(frames, t); },
     status() { renderStatus(); },
-  }, { base: options.socketBase, decoder: options.decoder });
+  }, { base: options.socketBase, decoder: options.decoder, remote: target.__CARROT_BOOTSTRAP__?.remoteAccess });
 
   let rafId = 0, running = false, destroyed = false, startedAt = 0, everOpen = false;
   let lastHud = 0, frames = 0, fpsT = 0, fps = 0, lastDraw = 0;
@@ -241,7 +241,7 @@ export function createTraverseLiveView(options = {}) {
     conn.textContent = `${live ? T.receiving : (open ? T.open : T.connecting)}${live && !canLive ? T.noCan : ''}`
       + `${running ? `  ·  ${fps.toFixed(0)} fps${perf.text}` : ''}`;
     conn.className = live ? 'ctl-conn is-live' : (open ? 'ctl-conn is-idle' : 'ctl-conn');
-    // never connected after a few seconds: most often remote access, which does not carry /ws/viz
+    // never connected after a few seconds
     const failed = running && !open && !everOpen && performance.now() - startedAt > 5000;
     if (open) everOpen = true;
     idleTitle.textContent = failed ? T.failTitle : T.idleTitle; idleBody.textContent = failed ? T.failBody : T.idleBody;

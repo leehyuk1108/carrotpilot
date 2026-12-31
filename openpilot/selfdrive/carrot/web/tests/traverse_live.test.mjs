@@ -84,6 +84,27 @@ test("one /ws/viz socket; falls back to raw_multiplex + viz_can when the comma h
   legacy.stop();
 });
 
+test("over remote access it asks for /ws/viz alone, and less often while nothing answers", () => {
+  const waits = [], real = globalThis.setTimeout;
+  globalThis.setTimeout = (call, ms) => { waits.push([call, ms]); return waits.length; };
+  try {
+    FakeSocket.all = [];
+    const link = new TraverseLiveLink({}, { base: "wss://c", WebSocket: FakeSocket, navi: true, remote: true });
+    link.start();
+    for (let i = 0; i < 5; i++) {                                // refused: the login has ended, or no way there
+      FakeSocket.all.at(-1).onclose();
+      waits.at(-1)[0]();
+    }
+    assert.deepEqual(waits.map(([, ms]) => ms), [2000, 4000, 8000, 15000, 15000]);
+    FakeSocket.all.at(-1).onopen();
+    FakeSocket.all.at(-1).onclose();                             // one that was open comes back at once
+    assert.equal(waits.at(-1)[1], 1000);
+    assert.equal(link.legacy, false);
+    assert.deepEqual([...new Set(FakeSocket.all.map((s) => s.url))], ["wss://c/ws/viz?navi=1"]);
+    link.stop();
+  } finally { globalThis.setTimeout = real; }
+});
+
 test("live state follows carState, CAN frames and the lead-car lamps like the app", () => {
   const st = new LiveState();
   st.onCarState({ vEgo: 20, leftBlinker: true, gearShifter: "drive", cruiseState: { enabled: true }, vCruiseCluster: 90,

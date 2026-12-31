@@ -378,7 +378,6 @@ test("every word is in all three languages and none is written into the drawing"
   const tables = Object.fromEntries(["ko", "en", "zh"].map((lang) => [lang, words(lang)]));
   for (const [lang, table] of Object.entries(tables)) {
     for (const key of keys) assert.ok(typeof table[key] === "string" && table[key], `${lang} ${key}`);
-    assert.ok(/HLV/.test(table.remote_access_drive_views), lang);
     assert.deepEqual(Object.keys(table).filter((key) => key.startsWith("traverse_ffsd_") && !keys.includes(key)), [], "no word is left over");
   }
   for (const [key, plain] of Object.values(FFSD_WORDS)) {

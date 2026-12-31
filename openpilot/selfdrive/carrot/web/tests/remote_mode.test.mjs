@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 import { createTraverseLiveContent } from "../src/features/drive/contents/traverse_live/content.js";
 
-// Pages opened through remote access: only the drive tab's live views stay away (server/remote_gate.py REMOTE_BLOCKED).
+// Pages opened through remote access: only the drive tab's camera video stays away (server/remote_gate.py REMOTE_BLOCKED).
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 function page(remoteAccess) {
@@ -24,15 +24,15 @@ function page(remoteAccess) {
   return { context, added, classes, speak(next) { language = next; heard["carrot:languagechange"]?.(); } };
 }
 
-test("the start screen says where to watch instead of offering the views", () => {
+test("the start screen says where to watch the camera video instead of offering it", () => {
   const { context, added, classes, speak } = page(true);
   assert.equal(context.carrotRemoteVisionBlocked(), true);
   assert.ok(classes.has("carrot-remote-access"));
-  assert.deepEqual(added.map((el) => [el.className, el.textContent]), [["vision-start-overlay__remote", "ko:remote_access_drive_views"]]);
+  assert.deepEqual(added.map((el) => [el.className, el.textContent]), [["vision-start-overlay__remote", "ko:remote_access_no_vision"]]);
   speak("en");
-  assert.equal(added[0].textContent, "en:remote_access_drive_views");
-  assert.match(read("css/pages/drive.css"), /\.carrot-remote-access \.vision-start-overlay > :not\(\.vision-start-overlay__remote\) \{\s*display: none !important;/);
-  for (const language of ["ko", "en", "zh"]) assert.match(read(`js/translations/${language}.js`), /remote_access_drive_views: "[^"]{20,}"/);
+  assert.equal(added[0].textContent, "en:remote_access_no_vision");
+  assert.match(read("css/pages/drive.css"), /\.carrot-remote-access #btnStartVision,\s*\.carrot-remote-access #visionDisabledMessage \{\s*display: none !important;/);
+  for (const language of ["ko", "en", "zh"]) assert.match(read(`js/translations/${language}.js`), /remote_access_no_vision: "[^"]{20,}"/);
 });
 
 test("a page on the comma's own network is left alone", () => {
@@ -48,7 +48,7 @@ test("the other features do not close themselves remotely", () => {
   }
 });
 
-test("the 3D view, pretty mode and HLV mode do not start remotely", async () => {
+test("the 3D view, pretty mode and HLV mode start remotely too", async () => {
   for (const remoteAccess of [true, false]) {
     const made = [];
     const element = (tag) => {
@@ -67,10 +67,11 @@ test("the 3D view, pretty mode and HLV mode do not start remotely", async () => 
     const buttons = made.filter((el) => el.tag === "button" && /3D View|Pretty mode|HLV mode/.test(el.textContent || ""));
     const message = made.find((el) => el.className === "ctl-panel__message");
     assert.equal(buttons.length, 3);
-    assert.deepEqual(buttons.map((el) => Boolean(el.hidden)), [remoteAccess, remoteAccess, remoteAccess]);
-    assert.equal(/remote access/.test(message.textContent), remoteAccess);
+    assert.deepEqual(buttons.map((el) => Boolean(el.hidden)), [false, false, false]);
+    assert.equal(message.textContent, "");
+    content.activate();
     for (const button of buttons) button.on_click();
-    assert.equal(content.status().loading, !remoteAccess);
+    assert.equal(content.status().loading, true);
   }
 });
 

@@ -4,7 +4,7 @@ carrot_server listens on 0.0.0.0:7000 (local; unchanged) and 127.0.0.1:7001 (rem
 The accepting socket decides; headers and peer addresses never do, since cloudflared connects from 127.0.0.1, and a
 request whose socket cannot be read is treated as remote. Remote requests need a session, and changes and sockets the
 device's own address as their Origin. A signed-in page may then do what the local page does (owner's choice, 2026-12-26),
-except the drive tab's live views in REMOTE_BLOCKED. See docs/carrot_remote_access_20261129.md.
+except what REMOTE_BLOCKED names: the cameras and the raw streams. See docs/carrot_remote_access_20261129.md.
 """
 from __future__ import annotations
 
@@ -25,10 +25,11 @@ STORE_KEY = web.AppKey("remote_store", RemoteStore)
 LIMITER_KEY = web.AppKey("remote_limiter", LoginLimiter)
 STATE_KEY = web.AppKey("remote_runtime", dict)
 
-# The drive tab's live views: Carrot Vision (camera video, WebRTC media does not pass the tunnel), the 3D view and the
-# pretty mode, with the raw streams that only these read. web/js/pages/remote_mode.js says so where they would start.
+# Carrot Vision (camera video, WebRTC media does not pass the tunnel) and the raw streams, which send every message there
+# is. The 3D view, the pretty mode and HLV mode read /ws/viz and are open (owner's choice, 2026-12-31).
+# web/js/pages/remote_mode.js says so on the drive tab's start screen.
 REMOTE_BLOCKED = frozenset({
-  "/stream", "/ws/camera/{camera}", "/ws/viz", "/ws/viz_can", "/ws/raw/{service}", "/ws/raw_multiplex",
+  "/stream", "/ws/camera/{camera}", "/ws/viz_can", "/ws/raw/{service}", "/ws/raw_multiplex",
 })
 # These end the session that asks: that must not cut them or their answers off.
 ENDS_SESSION = frozenset({
