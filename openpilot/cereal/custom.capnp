@@ -451,9 +451,6 @@ struct CustomReserved17 @0xa30662f84033036c {
 struct CustomReserved18 @0xc86a3d38d13eb3ef {
 }
 
-struct CustomReserved19 @0xa4f1eb3323f5f582 {
-}
-
 # BLE ELM327 OBD dongle (selfdrive/carrot/obd/obdd.py, param ObdBleDongle). Display/logging only, never read by controls.
 struct ObdTire {
   pressurePsi @0 :Float32;
