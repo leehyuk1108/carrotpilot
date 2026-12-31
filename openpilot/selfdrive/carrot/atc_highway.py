@@ -20,7 +20,7 @@ Distances: START_M before it, or START_S of driving, more when several lanes hav
 metres as the driver did on 2026-12-16, was too late on 2026-12-31: 751 m at 76 km/h, a car beside, and the second lane came too near the
 exit.) The other modes begin 160-350 m before it, 6-12 s at that speed.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.carrot.lane_index import COLOR_SHIFT, POCKET_LEFT, POCKET_RIGHT, POCKET_SHIFT, PROVIDER_NAVER
@@ -48,6 +48,9 @@ RAMP_M = 300.          # that was within so many metres of it
 LANE_M = 400.          # a dashed line to the right for so long: a lane of the road after all, not one for an exit
 GUIDE_S = .5           # a band in that lane for that long
 GUIDE_GAP_S = 3.       # and out of sight for that long: worn, or cars on it
+SECOND_M = 5.5         # the left edge of the road that far: another lane fits in there (in the first lane it was 3 to 4 m, in the second 5 to 7)
+SECOND_S = 2.          # as much as a second ago
+LANE_MIN_M = 2.5       # lanes are wider than this
 KEEP_M = 500.          # so far the car's lane is still the one last known, and the changes since
 JOIN_M = 1000.         # after an entrance or junction the lanes of another road join: which one ours becomes only a count tells
 EDGE_S = .5
@@ -182,19 +185,21 @@ class _Guide(_Since):
 class _Number:
   """The car's lane from the left where the Jetson does not tell it for a while: the last one known and the changes since. The car's own
   camera takes the solid line beside an exit lane for the left edge of the road, so it is asked only where nothing else is known, and not
-  believed that this is the first lane where there was a dashed line on the left."""
+  believed that this is the first lane where there was a dashed line on the left or room for a lane. Neither is what is remembered: on
+  2026-12-31 20:45 the car went on as in the first lane for 500 m after a ramp, and wanted to the right."""
   def __init__(self):
     self.value, self.driven, self.second = 0, 0., False
 
   def forget(self):
     self.value, self.second = 0, False
 
-  def __call__(self, index, estimate, moved, dashed_left):
+  def __call__(self, index, estimate, moved, dashed_left, second):
+    """second: just now this is not the first lane"""
     self.driven += moved
-    if self.driven > KEEP_M:
+    if self.driven > KEEP_M or second and self.value == 1:
       self.value = 0
     self.second |= dashed_left
-    if index or estimate and self.value in (0, estimate) and not (estimate == 1 and self.second):
+    if index or estimate and self.value in (0, estimate) and not (estimate == 1 and (self.second or second)):
       self.value, self.driven = index or estimate, 0.
     return self.value
 
@@ -224,6 +229,7 @@ class HighwayAtc:
     self.lane, self.lines, self.guide, self.number, self.edge, self.beside, self.stock = \
       _Since(), (_Line(), _Line()), _Guide(), _Number(), _Since(), (_Beside(), _Beside()), (_Line(), _Line())
     self.double, self.double_at, self.wide_at, self.tight_at, self.tight, self.single, self.close = _Beside(), -1e9, -1e9, -1e9, 0., _Since(), _Since()
+    self.second_at, self.far = -1e9, _Since()   # it was not the first lane
 
   def _passed(self, info, distance, v_ego):
     """A fork or turn of the route lies behind us now."""
@@ -242,11 +248,12 @@ class HighwayAtc:
     self.sign = last is not None and last.distance < max(60., 3. * v_ego) and (go is None or go.distance > last.distance + 100.)
     return self.sign and (go is None or (go.count, go.lanes) != (last.count, last.lanes))
 
-  def update(self, now, v_ego, highway, turn_info, turn_distance, navi, estimate_left, view, lines, changing, edge=None, stock=None, left_edge=None):
+  def update(self, now, v_ego, highway, turn_info, turn_distance, navi, estimate_left, view, lines, changing, edge=None, stock=None, left_edge=None, steering=True):
     """20 Hz. turn_info: xTurnInfo; navi: the lane guidance (lane_index.NaviLaneState); estimate_left: laneEstimate's lane from the
     left; view: road_view.RoadView or None; lines: its lines (left, right): 1 solid, 0 dashed, -1 not known; changing: the side a
     lane change goes to now, twice that once it is over the line; edge: m to the right edge of the road, None: not known, as
-    left_edge; stock: the lines by the car's own camera, None: not told. The side to change to next: LEFT, STAY, RIGHT."""
+    left_edge; stock: the lines by the car's own camera, None: not told; steering: whether we do, or the driver alone. The side to change
+    to next: LEFT, STAY, RIGHT."""
     step = min(max(now - self.now, 0.), .5) if self.now is not None else 0.
     self.now = now
     if highway:
@@ -269,10 +276,25 @@ class HighwayAtc:
     if self.since_join < RAMP_M and v_ego < MERGE_KPH[1] / 3.6:
       self.slow = True
 
+    (left, left_s), (right, right_s) = (line(code, now) for line, code in zip(self.lines, lines, strict=True))
+    # at night the Jetson often does not know: for the ramp and the merging the car's own camera does then (never against the Jetson)
+    (cam_left, cam_left_s), (cam_right, _) = (line(code, now) for line, code in zip(self.stock, stock or (-1, -1), strict=True))
+    far = self.far(left_edge is not None and left_edge >= SECOND_M, now)
+    if changing:
+      self.second_at = -1e9
+    elif left == 0 and left_s >= DASHED_S or stock is not None and stock[0] == cam_left == 0 and cam_left_s >= DASHED_S or \
+        far >= EDGE_S and self.far.value:
+      self.second_at = now
+    second = now - self.second_at < SECOND_S
+    first, last = (view.index == 1, 0 < view.index == view.count) if view is not None else (False, False)
+    among = view is not None and 0 < view.index < view.count
+    if view is not None and view.index and (second and first or edge is not None and (view.count - view.index) * LANE_MIN_M > edge):
+      if self.number.value == view.index:
+        self.number.forget()
+      view = replace(view, index=0, count=0)      # miscounted: there is a lane to the left, or no room for that many to the right
     index, count = (view.index, view.count) if view is not None else (0, 0)
     if self.lane((index, count), now) < SEEN_S:
       index = count = 0
-    (left, left_s), (right, right_s) = (line(code, now) for line, code in zip(self.lines, lines, strict=True))
     self.dashed_right = self.dashed_right + v_ego * step if right == 0 else 0.
     color, to_go = route_color(navi)
     self.point = self._point(turn_info, turn_distance, go.distance if go is not None else to_go)
@@ -281,8 +303,6 @@ class HighwayAtc:
       self.last = index == count
     elif self.dashed_right > LANE_M:
       self.last = False
-    # at night the Jetson often does not know: for the ramp and the merging the car's own camera does then (never against the Jetson)
-    (cam_left, cam_left_s), (cam_right, _) = (line(code, now) for line, code in zip(self.stock, stock or (-1, -1), strict=True))
     by_cam = left == -1 and view is not None and not view.colored[0] and not view.opens[0] and stock is not None and stock[0] == cam_left == 0 and \
       cam_left_s >= BEHIND_S
     if left_edge is not None:
@@ -305,7 +325,6 @@ class HighwayAtc:
     narrow = self.edge(edge is not None and edge < NO_LANE_M, now) >= EDGE_S and self.edge.value
     if (changing != 0) != (self.changing != STAY):
       self.beside, self.double = (_Beside(), _Beside()), _Beside()            # now it is about another line
-    first, last = (view.index == 1, 0 < view.index == view.count) if view is not None else (False, False)
     near_left = self.beside[0](seen[0], now, not self.near or first)
     behind = self.beside[1](seen[1], now, not self.near or last or narrow)
     self._lines_seen(right, right_s, index, count, seen[1], behind)
@@ -316,13 +335,15 @@ class HighwayAtc:
         self.outer, self.pocket, self.last = False, False, False
         self.merged |= self.side == LEFT or not on_ramp     # (else the driver's, from one lane of the ramp to another)
       elif changing == RIGHT:
-        self.pocket, self.tight = self.outer, 0.
+        self.pocket, self.tight = self.outer and steering, 0.   # (the driver's lamp alone is no lane)
       if self.changing:
         self.number.changed(self.changing, self.over)
       self.changing, self.guide = changing, _Guide()
     self.over = over
+    if not steering:
+      self.number.forget()     # the driver changes lanes untold
     here = self.number(0 if changing else index, estimate_left if not changing and self.since_join > JOIN_M else 0, v_ego * step,
-                       left == 0 and left_s >= DASHED_S and not changing)
+                       left == 0 and left_s >= DASHED_S and not changing, second)
 
     band = self.guide(color if not changing else '', view, now)
     if band is not None and to_go > 0:
@@ -337,7 +358,7 @@ class HighwayAtc:
     outer = index == count if index else (right if right != -1 else cam_right) == 1
     # (the Jetson may take the line on the right for another one beside a double one: there either camera will do)
     joins = joins and (outer or not index and cam_right == 1)
-    first |= view is not None and 0 < view.index < view.count          # the count of this very moment: a lane of the motorway
+    first |= among          # the count of this very moment: a lane of the motorway
     # (with the edge of the road that near a dashed line is one between two lanes of the ramp)
     dashed = outer and (by_cam or left == 0 and left_s >= DASHED_S) and now - self.tight_at > MERGE_WIDE_S
     merge = self._merge(v_ego, turn_info, turn_distance, joins or dashed, first or index == 1)
@@ -381,6 +402,8 @@ class HighwayAtc:
         lane = 0                                    # the outermost lane cannot be that one
       if lane:
         need = lanes_to_go(go, lane)
+      elif go.lanes[0] == 2 and len(go.lanes) > 2:
+        return STAY, 'lane not known'               # all but the first one: hardly the car's, and no reason to go all the way to the right
       elif 1 not in go.lanes and go.count in go.lanes:
         need = STAY if self.pocket else RIGHT       # the outermost lane is right in any case. (To the left it may be one for buses)
       elif 1 not in go.lanes and go.count - go.right in go.lanes and go.distance > POCKET_M:

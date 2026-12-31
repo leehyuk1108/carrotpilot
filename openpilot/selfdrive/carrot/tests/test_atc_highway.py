@@ -25,14 +25,14 @@ class Drive:
     self.atc, self.now, self.v, self.highway = HighwayAtc(), 100., v_kph / 3.6, highway
     self.info, self.ahead = -1, 0.
     self.lanes, self.view, self.estimate, self.lines, self.changing = None, None, 0, (DASHED, DASHED), 0
-    self.edge, self.stock, self.left_edge = None, None, None
+    self.edge, self.stock, self.left_edge, self.steering = None, None, None, True
 
   def go(self, metres=30.):
     side, end = STAY, metres
     while end > 0:
       navi = guidance(distance=max(self.ahead, 0.), **self.lanes) if self.lanes and self.ahead <= 1000. else None
       side = self.atc.update(self.now, self.v, self.highway, self.info, self.ahead, navi, self.estimate, self.view, self.lines, self.changing,
-                             self.edge, self.stock, self.left_edge)
+                             self.edge, self.stock, self.left_edge, self.steering)
       self.now, self.ahead, end = self.now + DT, self.ahead - self.v * DT, end - self.v * DT
     return side
 
@@ -81,7 +81,7 @@ def test_an_exit_early_enough(v_kph, at):
 
 def test_an_exit_from_farther_lanes_is_begun_earlier():
   d = Drive(100.)
-  d.info, d.ahead, d.view = 4, 2000., RoadView(1, 4)
+  d.info, d.ahead, d.view, d.lines = 4, 2000., RoadView(1, 4), (SOLID, DASHED)
   assert d.at(1390.) == STAY and d.at(1290.) == RIGHT
 
 
@@ -135,9 +135,10 @@ def test_a_change_into_the_outermost_lane_is_not_one_into_the_exit():
 
 def test_lane_guidance_with_the_lane_known():
   d = Drive()
-  d.ahead, d.lanes, d.view = 1200., dict(count=4, lanes=(4,)), RoadView(1, 4)
+  d.ahead, d.lanes, d.view, d.lines = 1200., dict(count=4, lanes=(4,)), RoadView(1, 4), (SOLID, DASHED)
   assert d.at(950.) == RIGHT
   assert d.atc.why.endswith('+3')
+  d.lines = DASHED, DASHED
   d.view = RoadView(4, 4)
   assert d.at(800.) == STAY and d.atc.why == 'lane leads on'
   d.view, d.lanes = RoadView(2, 4), dict(count=4, lanes=(1,))
@@ -354,7 +355,7 @@ def test_a_change_that_was_called_off_leaves_the_lane_not_known():
 
 def test_any_line_only_within_a_kilometre_of_the_exit():
   d = Drive(120.)
-  d.info, d.ahead, d.view = 4, 1500., RoadView(1, 3)
+  d.info, d.ahead, d.view, d.lines = 4, 1500., RoadView(1, 3), (SOLID, DASHED)
   seen = []
   while d.ahead > 200.:
     seen.append((d.go(20.), d.ahead, d.atc.any_line))
@@ -366,7 +367,7 @@ def test_any_line_only_within_a_kilometre_of_the_exit():
 
 def test_any_line_ends_with_the_request():
   d = Drive()
-  d.info, d.ahead, d.view = 4, 900., RoadView(1, 3)
+  d.info, d.ahead, d.view, d.lines = 4, 900., RoadView(1, 3), (SOLID, DASHED)
   assert d.go(60.) == RIGHT and d.atc.any_line
   d.info, d.ahead = -1, 0.
   assert d.go() == STAY and not d.atc.any_line
@@ -686,3 +687,97 @@ def test_a_moment_without_guidance_between_two_signs_is_no_junction():
   d.lanes, d.view = None, RoadView()
   d.go(40.)
   assert not d.atc.last and d.atc.since_join < 60.                 # and here it was the exit
+
+
+def after_the_ramp():
+  """2026-12-31 20:45: lanes 2 to 5 of 6 lead on, straight ahead. By the car's own camera, beside a solid line, this was the first one"""
+  d = settled(SOLID, count=6, lanes=(2, 3, 4, 5), right=1)
+  d.info, d.estimate, d.stock, d.edge = -1, 1, (SOLID, SOLID), 6.7
+  d.at(700.)
+  d.estimate = 0
+  return d
+
+
+@pytest.mark.parametrize("seen", [dict(stock=(DASHED, DASHED)), dict(lines=(DASHED, DASHED)), dict(left_edge=9.)])
+def test_not_the_first_lane_with_another_on_the_left(seen):
+  d = after_the_ramp()
+  assert d.atc.number.value == 1
+  d.stock, d.lines = (UNKNOWN, DASHED), (UNKNOWN, DASHED)
+  for name, value in seen.items():
+    setattr(d, name, value)
+  d.go(60.)
+  assert {d.go(5.) for _ in range(100)} == {STAY} and d.atc.number.value == 0
+  d.view = RoadView(1, 6, lines=(UNKNOWN, DASHED))                 # nor when the Jetson says so
+  assert {d.go(5.) for _ in range(10)} == {STAY} and d.atc.number.value == 0
+
+
+def test_the_first_lane_all_the_same():
+  d = after_the_ramp()
+  d.stock, d.lines, d.left_edge = (SOLID, DASHED), (SOLID, DASHED), 3.5
+  assert d.at(300.) == RIGHT and '+1' in d.atc.why
+
+
+def test_no_more_lanes_to_the_right_than_there_is_room_for():
+  d = settled(count=5, lanes=(3, 4, 5))
+  d.edge, d.view = 5.2, RoadView(2, 5)
+  d.go(200.)
+  assert d.atc.number.value == 0
+  d.edge = 12.
+  assert d.go(60.) == RIGHT and d.atc.number.value == 2
+
+
+def test_what_the_driver_does_alone_is_not_counted():
+  d = settled(count=6, lanes=(4, 5), right=1)
+  d.estimate = 2
+  d.at(850.)
+  assert d.atc.number.value == 2
+  d.estimate, d.steering = 0, False
+  d.go(30.)
+  d.steering = True
+  d.go(30.)
+  assert d.atc.number.value == 0
+
+
+def test_a_merging_by_hand_is_one():
+  d = entrance()
+  d.lines, d.view, d.stock, d.left_edge = (-1, -1), RoadView(), (SOLID, SOLID), 10.6
+  d.go(300.)
+  d.steering, d.changing = False, LEFT
+  d.go(60.)
+  d.steering, d.changing = True, 0
+  d.v = 90. / 3.6
+  d.stock = (DASHED, SOLID)
+  assert {d.go(5.) for _ in range(60)} == {STAY}
+
+
+def test_a_count_there_is_no_room_for_takes_the_memory_along():
+  d = settled(SOLID, count=5, lanes=(2, 3, 4), right=1)
+  d.stock, d.view, d.edge = (SOLID, DASHED), RoadView(1, 5), 14.
+  d.at(850.)
+  assert d.atc.number.value == 1
+  d.edge = 8.
+  d.go(5.)
+  d.view = RoadView()
+  assert {d.go(5.) for _ in range(40)} == {STAY} and d.atc.number.value == 0
+
+
+def test_the_drivers_lamp_alone_is_no_pocket():
+  d = settled(count=5, lanes=(5,), right=1)
+  d.edge, d.stock, d.lines = 3., (DASHED, SOLID), (DASHED, SOLID)
+  d.at(600.)
+  d.steering, d.changing = False, RIGHT
+  d.go(40.)
+  d.steering, d.changing = True, 0
+  d.edge, d.stock, d.lines = 7., (DASHED, DASHED), (DASHED, DASHED)
+  assert not d.atc.pocket and d.at(300.) == RIGHT
+
+
+def test_one_far_echo_on_the_left_does_not_hide_the_first_lane():
+  d = settled(SOLID, count=5, lanes=(4, 5))
+  d.stock, d.lines, d.left_edge = (SOLID, DASHED), (UNKNOWN, DASHED), 3.5
+  d.go(20.)
+  d.left_edge = 9.
+  d.go(3.)
+  d.left_edge, d.estimate = 3.5, 1
+  d.go(80.)
+  assert d.atc.number.value == 1

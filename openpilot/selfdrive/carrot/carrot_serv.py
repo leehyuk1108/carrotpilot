@@ -1654,6 +1654,9 @@ class CarrotServ:
         changing = {"left": -1, "right": 1}.get(str(model.meta.laneChangeDirection), 0)
         if str(model.meta.laneChangeState) == "laneChangeFinishing":
           changing *= 2   # over the line
+      steering = not sm.seen['carControl'] or sm['carControl'].latActive
+      if not steering and CS.leftBlinker != CS.rightBlinker:
+        changing = -1 if CS.leftBlinker else 1      # the driver's own: which lane that ends in is not known
       view = road_view(sm['roadMarks'] if sm.seen['roadMarks'] else None, model.timestampEof)
       info, distance = self.xTurnInfo, self.xDistToTurn
       if info <= 0 and self.nTBTTurnType == TBT_BEAR_RIGHT and self.nTBTDist > 0:   # an exit, too (Naver, 2026-12-31); 17, to the left, is in the table
@@ -1667,7 +1670,7 @@ class CarrotServ:
         # (what navigation and the radar's road edge make of it counts the shoulder as a lane)
         self.lane_estimate.lane_from_left if self.lane_estimate and self.lane_estimate.left_source == 'camera' else 0,
         view, view.lines if view is not None else (-1, -1), changing,
-        road_edges(CS)[1], stock_lane_codes(CS) if CS.canValid and stock_lane_sample_fresh(CS) else None, road_edges(CS)[0])
+        road_edges(CS)[1], stock_lane_codes(CS) if CS.canValid and stock_lane_sample_fresh(CS) else None, road_edges(CS)[0], steering)
       return self.highway_atc.type
     except Exception:
       if not self.highway_atc_failed:

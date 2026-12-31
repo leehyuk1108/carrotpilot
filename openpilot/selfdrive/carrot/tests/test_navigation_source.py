@@ -348,7 +348,7 @@ def test_naver_bearing_right_is_an_exit_for_the_motorway(services, monkeypatch):
   monkeypatch.setattr(time, "monotonic", lambda: now[0])
   service.highway_atc = SimpleNamespace(update=lambda *args: asked.append(args[3:5]), type="highway right any line", reset=lambda: None)
   model = SimpleNamespace(meta=SimpleNamespace(laneChangeState="off", laneChangeDirection="none"), timestampEof=1)
-  sm = type("SM", (), {"seen": {"roadMarks": False}, "__getitem__": lambda self, name: model})()
+  sm = type("SM", (), {"seen": {"roadMarks": False, "carControl": False}, "__getitem__": lambda self, name: model})()
   car = SimpleNamespace(canValid=False)
   service.xTurnInfo, service.xDistToTurn, service.nTBTTurnType, service.nTBTDist = -1, -400, 18, 900
   assert service._highway_atc_type(sm, car, 20.) == "highway right any line"
