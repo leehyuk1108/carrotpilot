@@ -14,7 +14,8 @@ from opendbc.car.hyundai.canfd_signals import EV4_STOP_MAX_AGE_NS, Ev4StopMotion
 
 
 DT = 0.02  # SCC_CONTROL is transmitted at 50 Hz
-ENTRY_SPEED = 0.1  # m/s; retain approach braking until nearly stopped, then request stop
+ENTRY_SPEED = 0.7  # m/s; default approach-to-StopReq threshold (WIP-FR stock behavior when SmoothFinalStop/SmoothLeadStop are off)
+TAPER_ENTRY_SPEED = 0.1  # m/s; retain approach braking until nearly stopped when SmoothFinalStop or SmoothLeadStop is active
 STOP_SPEED = 0.05
 MOVING_SPEED = 0.10
 STOP_CONFIRM_TIME = 0.2
@@ -86,7 +87,7 @@ class _CreepBrake:
       # stationary wheels or loss of direction discard the observation.
       rate = 0.05 if speed <= STOP_SPEED else 0.20  # m/s^3
       self.extra = max(0., self.extra - rate * dt)
-    elif not self.entered and speed <= ENTRY_SPEED:
+    elif not self.entered and speed <= TAPER_ENTRY_SPEED:
       # Never carry approach evidence across the stop boundary, even on
       # the expiry tick. Keep earned braking but restart the observation.
       self.weak = False
@@ -102,7 +103,7 @@ class _CreepBrake:
         self.weak = False
       if self.weak and abs(a_ego) < CREEP_DECEL:
         self.extra = min(CREEP_BRAKE_MAX, self.extra + CREEP_BUILD_RATE * dt)
-    self.entered = self.entered or speed <= ENTRY_SPEED
+    self.entered = self.entered or speed <= TAPER_ENTRY_SPEED
     self.extra = min(self.extra, FINAL_TAPER_ACCEL - accel)
     return self.extra
 
@@ -215,12 +216,13 @@ class CanfdStopping:
           return StopCommand(0, accel, normal + release, STOP_LOWER_BAND, SCC_STOP_JERK_UPPER)
       return None
 
+    entry_speed = TAPER_ENTRY_SPEED if (self.final_taper or smooth_lead_stop) else ENTRY_SPEED
     if self.phase == StopPhase.idle:
       # Only a new stop with little or no braking can rebuild. Keep the
       # episode across a brief return above the 0.8 m/s taper boundary.
       self.ev4_rolling_entry = speed < FINAL_TAPER_SPEED and previous_value > FINAL_TAPER_ACCEL
-      self.enter(StopPhase.approach if speed > ENTRY_SPEED else StopPhase.request, "stop_requested")
-    if self.phase == StopPhase.approach and speed <= ENTRY_SPEED:
+      self.enter(StopPhase.approach if speed > entry_speed else StopPhase.request, "stop_requested")
+    if self.phase == StopPhase.approach and speed <= entry_speed:
       self.enter(StopPhase.request, "entry_speed")
 
     self.stopped_time = self.stopped_time + DT if speed <= STOP_SPEED else 0.0
@@ -288,7 +290,7 @@ class CanfdStopping:
         share = min(max(a_ego / self.taper_value, FINAL_TAPER_TRACKING_MIN), FINAL_TAPER_TRACKING_MAX)
         self.taper_tracking += (share - self.taper_tracking) * min(1.0, DT / FINAL_TAPER_TRACKING_TAU)
       if not self.ev4_rolling_entry and self.taper_value < FINAL_TAPER_ACCEL:
-        remaining_dv = max(speed - ENTRY_SPEED, 0.0)
+        remaining_dv = max(speed - TAPER_ENTRY_SPEED, 0.0)
         # A constant-rate release from a to FINAL covers dv = T * k * |a + FINAL| / 2, k = delivered share.
         mean_decel = max(-(self.taper_value + FINAL_TAPER_ACCEL) / 2.0 * self.taper_tracking, 0.03)
         time_left = remaining_dv / mean_decel

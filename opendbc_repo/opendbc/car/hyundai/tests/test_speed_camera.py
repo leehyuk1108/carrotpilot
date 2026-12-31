@@ -2054,13 +2054,45 @@ def test_gv80_frc5_bump_respects_all_can_control_modes(monkeypatch, mode, bit35_
   pt.update([1_000_000_000, frames])
   state.monitor_fingerprint(parsers, True)
   pt.update([1_100_000_000, frames])
-  ret = SimpleNamespace(vEgo=25.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  ret = SimpleNamespace(vEgo=25.0 / 3.6, steeringAngleDeg=0.0, speedLimit=30.0, speedBumpDistance=0.0, schoolZoneActive=False)
   state._update_vehicle_navi_events(pt, ret, False)
-  assert ret.speedBumpDistance == 0.0  # A single FRC5 announcement is not enough.
+  assert ret.speedBumpDistance == pytest.approx(expected_dist)
   state.totalDistance = 50.0
   pt.update([1_200_000_000, [(0x4B8, _make_4b8_bump(150, path=8), bus)]])
   state._update_vehicle_navi_events(pt, ret, False)
   assert ret.speedBumpDistance == pytest.approx(max(0.0, expected_dist - 50.0))
+
+
+def test_gv80_frc5_bump_burst_is_blocked_but_pair_is_kept():
+  # 2026-12-16 도심 FRC 5 실측: 평균 56m 간격 유령 방지턱 연발. 300m 창 안 3개 이상이면 차단하고,
+  # 실물에서 흔한 단독·쌍(2개)은 유지한다.
+  def make_state():
+    state = _car_state()
+    state.vehicleNaviCanControl = 1
+    state.vehicleNaviPosition4deSeen = True
+    state.vehicleNaviRoadHorizon = [(0.0, 5)]
+    return state
+
+  def bump_distance(state):
+    ret = SimpleNamespace(vEgo=20.0 / 3.6, steeringAngleDeg=0.0, speedLimit=50.0,
+                          speedBumpDistance=0.0, schoolZoneActive=False)
+    cp = SimpleNamespace(dat={}, ts_nanos={}, _last_update_nanos=1_000_000_000)
+    state._update_vehicle_navi_events(cp, ret, False)
+    return ret.speedBumpDistance
+
+  pair = make_state()
+  for off in (60.0, 110.0):
+    pair._add_vehicle_navi_event("bump", 0, 6, off)
+  assert bump_distance(pair) == pytest.approx(60.0)
+
+  burst = make_state()
+  for off in (60.0, 115.0, 170.0, 230.0, 290.0):
+    burst._add_vehicle_navi_event("bump", 0, 6, off)
+  assert bump_distance(burst) == 0.0
+
+  # 같은 과밀 연발이라도 생활·이면도로(FRC 6)에서는 그대로 허용
+  burst.vehicleNaviRoadHorizon = [(0.0, 6)]
+  assert bump_distance(burst) == pytest.approx(60.0)
 
 
 def test_section_control_off_clears_section_and_cam_after_entry_pass():
@@ -2240,13 +2272,13 @@ def test_section_mid_merge_on_4de_ignores_section_but_genuine_start_pass_activat
   assert ret_ok.vehicleNaviSpeed == 100.0
 
 
-def test_gv80_frc5_bump_allows_near_or_reconfirmed_low_speed_only(monkeypatch):
+def test_gv80_frc45_bump_allows_low_speed_non_arterial_and_blocks_frc3(monkeypatch):
   state, parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
   pt = parsers[Bus.pt]
   bus = pt.bus
   state.controls_ready_count = 122
 
-  # FRC 5, 450m 원거리 단발 예고 -> 차단
+  # FRC 5, 450m 단발 예고 -> 비자동차전용·제한속도 확인(30)·저속(30 km/h)에서 허용
   seg_frc5 = ((8 << 13) | (0x0D << 32)).to_bytes(8, "little")
   init_frames = [
     (0x4DE, bytes.fromhex("0200014070730430"), bus),
@@ -2256,25 +2288,43 @@ def test_gv80_frc5_bump_allows_near_or_reconfirmed_low_speed_only(monkeypatch):
   pt.update([1_000_000_000, init_frames])
   state.monitor_fingerprint(parsers, True)
   pt.update([1_100_000_000, init_frames])
-  ret = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  ret = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=30.0, speedBumpDistance=0.0, schoolZoneActive=False)
   state._update_vehicle_navi_events(pt, ret, False)
-  assert ret.speedBumpDistance == 0.0
+  assert ret.speedBumpDistance == pytest.approx(450.0)
 
-  # 접근하며 200m로 재확인(min_offset=200m) -> 저속(30 km/h)에서는 출력 허용
-  state.totalDistance = 250.0
-  pt.update([1_200_000_000, [(0x4B8, _make_4b8_bump(200), bus)]])
-  ret = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
-  state._update_vehicle_navi_events(pt, ret, False)
-  assert ret.speedBumpDistance == pytest.approx(200.0)
+  # 제한속도 미수신(0)인 FRC 5 구간은 유령이 많아 차단
+  ret_sl0 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret_sl0, False)
+  assert ret_sl0.speedBumpDistance == 0.0
 
-  # 같은 FRC 5 지점이어도 고속(70 km/h > 55 km/h)에서는 차단
-  ret_fast = SimpleNamespace(vEgo=70.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  # 같은 FRC 5 지점이어도 고속(70 km/h > 55 km/h) 또는 제한속도 60 이상에서는 차단
+  ret_fast = SimpleNamespace(vEgo=70.0 / 3.6, steeringAngleDeg=0.0, speedLimit=30.0, speedBumpDistance=0.0, schoolZoneActive=False)
   state._update_vehicle_navi_events(pt, ret_fast, False)
   assert ret_fast.speedBumpDistance == 0.0
+  ret_sl60 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=60.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret_sl60, False)
+  assert ret_sl60.speedBumpDistance == 0.0
 
-  # FRC 4(큰 도로)로 바뀌면 저속·근거리라도 영구 차단
+  # FRC 4(지방도/시내)에서도 저속(30 km/h) 비간선은 허용
   seg_frc4 = ((8 << 13) | (0x0C << 32)).to_bytes(8, "little")
-  pt.update([1_300_000_000, [(0x4B5, seg_frc4, bus)]])
-  ret_frc4 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=0.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  pt.update([1_200_000_000, [(0x4B5, seg_frc4, bus)]])
+  ret_frc4 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=50.0, speedBumpDistance=0.0, schoolZoneActive=False)
   state._update_vehicle_navi_events(pt, ret_frc4, False)
-  assert ret_frc4.speedBumpDistance == 0.0
+  assert ret_frc4.speedBumpDistance == pytest.approx(450.0)
+
+  # FRC 3(주요 간선)로 바뀌면 저속·근거리라도 영구 차단
+  seg_frc3 = ((8 << 13) | (0x0B << 32)).to_bytes(8, "little")
+  pt.update([1_300_000_000, [(0x4B5, seg_frc3, bus)]])
+  ret_frc3 = SimpleNamespace(vEgo=30.0 / 3.6, steeringAngleDeg=0.0, speedLimit=30.0, speedBumpDistance=0.0, schoolZoneActive=False)
+  state._update_vehicle_navi_events(pt, ret_frc3, False)
+  assert ret_frc3.speedBumpDistance == 0.0
+
+  # 호라이즌 미래 경계 보존 및 2km 원거리 방지턱 선행 보정(x0.994) 검증
+  state.totalDistance = 1000.0
+  state.vehicleNaviRoadHorizon = [(1000.0, 5)]
+  state._gv80_update_road_horizon(3255.0, 6)
+  state._gv80_update_road_horizon(1500.0, 5)
+  assert (3255.0, 6) in state.vehicleNaviRoadHorizon
+  state.vehicleNaviEvents.clear()
+  state._add_vehicle_navi_event("bump", 0, 6, 2000.0)
+  assert state.vehicleNaviEvents[0]["target"] == pytest.approx(1000.0 + 2000.0 * 0.994)

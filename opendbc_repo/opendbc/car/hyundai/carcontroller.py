@@ -412,6 +412,7 @@ class CarController(CarControllerBase):
       self.paddle_mode = params.get_int("PaddleMode")
       if self.canfd_stopping is not None and is_hyundai_canfd_enhanced(self.CP):
         self.canfd_stopping.final_taper = params.get_bool("SmoothFinalStop")
+        self.canfd_stopping.unheld_brake = params.get_int("StopGoLongAssist") >= 1
       if self.reverse_bvm is not None:
         self.reverse_bvm.configure(getattr(CS, "cp", None), params.get_int("CanfdReverseBvmSide"))
     self.runtime_timing.mark('hyundai_params')

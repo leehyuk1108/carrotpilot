@@ -10489,27 +10489,21 @@
       "descr": "레이더가 정지한 앞차를 확실히 확인했을 때 목표 정차 간격에 맞춰 미리 부드럽게 속도를 줄입니다. (GV80·K8 HEV 지원, 기본 꺼짐)",
       "edescr": "Plan a smooth deceleration ahead of a confirmed stationary radar lead. Off by default.",
       "cdescr": "雷达确认静止前车后提前平顺减速至目标停车距离（默认关闭）。",
-      "hidden_brands": [
-        "body",
-        "chrysler",
-        "ford",
-        "gm",
-        "honda",
-        "mazda",
-        "nissan",
-        "psa",
-        "rivian",
-        "subaru",
-        "tesla",
-        "toyota",
-        "volkswagen"
-      ],
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "display_unit": "raw"
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -10522,27 +10516,21 @@
       "descr": "현대·기아·제네시스 CAN-FD 종방향 제어에서 약 2.9km/h 미만 정차 직전 제동을 서서히 풀어 정차 충격을 줄입니다. (기본 꺼짐)",
       "edescr": "Gently taper braking below 2.9 km/h on Hyundai/Kia/Genesis CAN-FD longitudinal control. Off by default.",
       "cdescr": "现代·起亚·捷尼赛思 CAN-FD 纵向控制在 2.9 km/h 以下缓释制动（默认关闭）。",
-      "hidden_brands": [
-        "body",
-        "chrysler",
-        "ford",
-        "gm",
-        "honda",
-        "mazda",
-        "nissan",
-        "psa",
-        "rivian",
-        "subaru",
-        "tesla",
-        "toyota",
-        "volkswagen"
-      ],
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "display_unit": "raw"
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -10555,27 +10543,11 @@
       "descr": "현대·기아·제네시스 CAN-FD 앞차 추종 감속·정지·출발 응답을 보정합니다.",
       "edescr": "Adjust stop-and-go longitudinal following response on Hyundai/Kia/Genesis CAN-FD cars.",
       "cdescr": "优化现代·起亚·捷尼赛思 CAN-FD 跟车启停响应。",
-      "hidden_brands": [
-        "body",
-        "chrysler",
-        "ford",
-        "gm",
-        "honda",
-        "mazda",
-        "nissan",
-        "psa",
-        "rivian",
-        "subaru",
-        "tesla",
-        "toyota",
-        "volkswagen"
-      ],
       "min": 0,
       "max": 3,
       "default": 0,
       "unit": 1,
       "control": "segmented",
-      "display_unit": "raw",
       "options": {
         "ko": [
           "끔",
@@ -10595,7 +10567,17 @@
           "快速起步",
           "柔和停车"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -10608,27 +10590,11 @@
       "descr": "외부 방향지시등 보드(USB2CAN·S3 BLE) 연결 시 회전 및 ATC 차로변경 중 방향지시등을 자동 점등합니다.",
       "edescr": "Automatically drive turn indicators via an external USB2CAN or S3 BLE adapter during turns and ATC lane changes.",
       "cdescr": "连接外接转向灯模块（USB2CAN·S3 BLE）时自动控制转向灯。",
-      "hidden_brands": [
-        "body",
-        "chrysler",
-        "ford",
-        "gm",
-        "honda",
-        "mazda",
-        "nissan",
-        "psa",
-        "rivian",
-        "subaru",
-        "tesla",
-        "toyota",
-        "volkswagen"
-      ],
       "min": 0,
       "max": 2,
       "default": 0,
       "unit": 1,
       "control": "segmented",
-      "display_unit": "raw",
       "options": {
         "ko": [
           "끔",
@@ -10645,7 +10611,17 @@
           "仅转弯",
           "转弯+变道"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -10658,27 +10634,21 @@
       "descr": "외부 방향지시등 보드 사용 중 운전자 수동 조향과 차선 접근을 감지해 방향지시등을 켭니다. (기본 꺼짐)",
       "edescr": "Light the external indicator adapter when manual steering approaches a lane line. Off by default.",
       "cdescr": "使用外接转向灯模块时检测手动变道并点亮转向灯（默认关闭）。",
-      "hidden_brands": [
-        "body",
-        "chrysler",
-        "ford",
-        "gm",
-        "honda",
-        "mazda",
-        "nissan",
-        "psa",
-        "rivian",
-        "subaru",
-        "tesla",
-        "toyota",
-        "volkswagen"
-      ],
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "display_unit": "raw"
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -10691,27 +10661,21 @@
       "descr": "외부 방향지시등 보드 사용 중 저속 수동 좌·우회전을 감지해 방향지시등을 켭니다. (기본 꺼짐)",
       "edescr": "Light the external indicator adapter during low-speed manual turns. Off by default.",
       "cdescr": "使用外接转向灯模块时检测低速手动转弯并点亮转向灯（默认关闭）。",
-      "hidden_brands": [
-        "body",
-        "chrysler",
-        "ford",
-        "gm",
-        "honda",
-        "mazda",
-        "nissan",
-        "psa",
-        "rivian",
-        "subaru",
-        "tesla",
-        "toyota",
-        "volkswagen"
-      ],
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "display_unit": "raw"
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -10724,27 +10688,21 @@
       "descr": "외부 방향지시등 보드 사용 중 주행 모델의 회전·차로변경 의도에 맞춰 방향지시등을 켭니다. (기본 꺼짐)",
       "edescr": "Light the external indicator adapter from the driving model's turn or lane-change desire. Off by default.",
       "cdescr": "根据驾驶模型转弯或变道意图点亮外接转向灯（默认关闭）。",
-      "hidden_brands": [
-        "body",
-        "chrysler",
-        "ford",
-        "gm",
-        "honda",
-        "mazda",
-        "nissan",
-        "psa",
-        "rivian",
-        "subaru",
-        "tesla",
-        "toyota",
-        "volkswagen"
-      ],
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "display_unit": "raw"
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -10757,27 +10715,21 @@
       "descr": "외부 방향지시등 보드 사용 중 모델 예측 경로가 차선을 넘을 때 방향지시등을 켭니다. (기본 꺼짐)",
       "edescr": "Light the external indicator adapter when the predicted path crosses a lane line. Off by default.",
       "cdescr": "模型预测路径跨线时点亮外接转向灯（默认关闭）。",
-      "hidden_brands": [
-        "body",
-        "chrysler",
-        "ford",
-        "gm",
-        "honda",
-        "mazda",
-        "nissan",
-        "psa",
-        "rivian",
-        "subaru",
-        "tesla",
-        "toyota",
-        "volkswagen"
-      ],
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "display_unit": "raw"
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -10790,27 +10742,21 @@
       "descr": "도구 › OBD 진단기 › 연결 탭에서 BLE ELM327 동글을 지정한 뒤 켜면 주행 중 TPMS·냉각수·전압·배터리 정보를 수집합니다. (현대·기아·제네시스 전용, 기본 꺼짐)",
       "edescr": "Poll TPMS, coolant, voltage and battery data over a BLE ELM327 dongle selected in Tools > OBD Diagnostics. Hyundai/Kia/Genesis only.",
       "cdescr": "在工具 › OBD 诊断仪中选择 BLE ELM327 适配器后采集胎压、水温与电压数据（默认关闭）。",
-      "hidden_brands": [
-        "body",
-        "chrysler",
-        "ford",
-        "gm",
-        "honda",
-        "mazda",
-        "nissan",
-        "psa",
-        "rivian",
-        "subaru",
-        "tesla",
-        "toyota",
-        "volkswagen"
-      ],
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "display_unit": "raw"
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -11086,8 +11032,7 @@
       "max": 140,
       "default": 100,
       "unit": 5,
-      "display_unit": "%",
-      "control": "stepper",
+      "display_unit": "percent",
       "inactive_when": [
         {
           "when": {
@@ -11114,8 +11059,7 @@
       "max": 8,
       "default": 3,
       "unit": 1,
-      "display_unit": "s",
-      "control": "stepper",
+      "display_unit": "timeSec",
       "inactive_when": [
         {
           "when": {

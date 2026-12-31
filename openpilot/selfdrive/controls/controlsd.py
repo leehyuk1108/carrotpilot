@@ -474,15 +474,15 @@ class Controls:
     elif self.CP.steerControlType == car.CarParams.SteerControlType.angle:
       self.steer_limited_by_safety = abs(CC.actuators.steeringAngleDeg - CO.actuatorsOutput.steeringAngleDeg) > \
                                             STEER_ANGLE_SATURATION_THRESHOLD
-    elif self.hkg_torque_fixes:
-      prev_cmd_torque = self.last_published_torque
+    elif getattr(self, "hkg_torque_fixes", False):
+      prev_cmd_torque = getattr(self, "last_published_torque", None)
       ref_torque = CC.actuators.torque if prev_cmd_torque is None else prev_cmd_torque
       self.steer_limited_by_safety = abs(ref_torque - CO.actuatorsOutput.torque) > 1e-2
     else:
       self.steer_limited_by_safety = abs(CC.actuators.torque - CO.actuatorsOutput.torque) > 1e-2
 
   def publish(self, CC, lac_log):
-    if self.hkg_torque_fixes:
+    if getattr(self, "hkg_torque_fixes", False):
       self.last_published_torque = float(CC.actuators.torque) if CC.latActive else None
     CS = self.sm['carState']
 

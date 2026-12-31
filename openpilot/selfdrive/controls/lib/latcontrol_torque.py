@@ -714,14 +714,14 @@ class LatControlTorque(LatControl):
       self.nn_future_times = [t + lat_delay for t in self.future_times]
       self.nn_future_times_np = np.array(self.nn_future_times)
       self.desired_lat_jerk_time = lat_delay
-    elif self.hkg_torque_fixes:
+    elif getattr(self, "hkg_torque_fixes", False):
       self.live_steer_actuator_delay = lat_delay
       if (self.use_nnff or self.use_nnff_lite) and not (0.0 < self.steer_actuator_delay_param < math.inf):
         self.desired_lat_jerk_time = lat_delay + 0.3
 
 
   def update_live_torque_params(self, latAccelFactor, latAccelOffset, friction):
-    if self.hkg_torque_fixes:
+    if getattr(self, "hkg_torque_fixes", False):
       # 수동 토크 게인(LateralTorqueCustom > 0) 사용 시에도 노면 경사·거치대 롤 편향을 상쇄하는 latAccelOffset은 실시간 유지한다.
       self.live_lat_accel_offset = latAccelOffset
       self.torque_params.latAccelOffset = latAccelOffset
@@ -868,7 +868,7 @@ class LatControlTorque(LatControl):
       self.curve_smooth_on = self.read_curve_smooth()
       self.low_smooth_on = self.read_low_speed_smooth()
       self.turn_exit_on = self.read_turn_exit_damp()
-      if self.hkg_torque_fixes:
+      if getattr(self, "hkg_torque_fixes", False):
         self.steer_actuator_delay_param = self.params.get_float("SteerActuatorDelay") * 0.01
         if self.use_nnff or self.use_nnff_lite:
           delay = self.steer_actuator_delay_param if 0.0 < self.steer_actuator_delay_param < math.inf else self.live_steer_actuator_delay
@@ -896,8 +896,8 @@ class LatControlTorque(LatControl):
         self.pid._k_i = [[0], [lateralTorqueKi]]
         self.pid.k_f = lateralTorqueKf
         self.pid._k_d = [[0], [lateralTorqueKd]]
-        self.torque_params.latAccelOffset = self.live_lat_accel_offset if self.hkg_torque_fixes else self.latAccelOffset_default
-      elif self.hkg_torque_fixes and self.lateralTorqueCustom > 0:  # 1 -> 0 전환 시 기본 게인 및 CustomSteerMax 배율 복원
+        self.torque_params.latAccelOffset = self.live_lat_accel_offset if getattr(self, "hkg_torque_fixes", False) else self.latAccelOffset_default
+      elif getattr(self, "hkg_torque_fixes", False) and self.lateralTorqueCustom > 0:  # 1 -> 0 전환 시 기본 게인 및 CustomSteerMax 배율 복원
         self.steer_max_scale = get_custom_steer_scale(self.CP, self.params)
         self.latAccelFactor_default = self.latAccelFactor_raw_default * self.steer_max_scale
         self.torque_params.latAccelFactor = self.latAccelFactor_default
@@ -1106,14 +1106,15 @@ class LatControlTorque(LatControl):
 
       else:
         self.friction_error_lp = None
-        lat_accel_offset = float(self.torque_params.latAccelOffset) if self.hkg_torque_fixes else 0.0
+        hkg_fixes = getattr(self, "hkg_torque_fixes", False)
+        lat_accel_offset = float(self.torque_params.latAccelOffset) if hkg_fixes else 0.0
         gravity_adjusted_lateral_accel = desired_lateral_accel - roll_compensation - lat_accel_offset
         torque_from_setpoint = self.torque_from_lateral_accel(LatControlInputs(setpoint, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
                                                               lateral_jerk_setpoint, lateral_accel_deadzone, friction_compensation=self.use_nnff_lite, gravity_adjusted=False)
         torque_from_measurement = self.torque_from_lateral_accel(LatControlInputs(measurement, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
                                                                  lateral_jerk_measurement, lateral_accel_deadzone, friction_compensation=self.use_nnff_lite, gravity_adjusted=False)
         pid_log.error = float(torque_from_setpoint - torque_from_measurement)
-        error = (setpoint - measurement) if self.hkg_torque_fixes else (desired_lateral_accel - actual_lateral_accel)
+        error = (setpoint - measurement) if hkg_fixes else (desired_lateral_accel - actual_lateral_accel)
         if self.use_nnff_lite:
           friction_input = self.lat_accel_friction_factor * error + self.lat_jerk_friction_factor * lookahead_lateral_jerk
         else:
@@ -1123,7 +1124,7 @@ class LatControlTorque(LatControl):
                                             friction_input, lateral_accel_deadzone, friction_compensation=not self.nnff_frogpilot_parity,
                                             gravity_adjusted=True)
 
-      if self.hkg_torque_fixes:
+      if getattr(self, "hkg_torque_fixes", False):
         low_speed_windup = CS.vEgo < 5 and (self.pid.i == 0.0 or (self.pid.i * pid_log.error) >= 0.0)
         freeze_integrator = steer_limited_by_controls or CS.steeringPressed or low_speed_windup
         prev_i = self.pid.i

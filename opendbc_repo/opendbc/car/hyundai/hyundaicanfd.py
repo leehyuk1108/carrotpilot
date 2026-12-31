@@ -50,7 +50,8 @@ def apply_canfd_stopping(values, CS, controller, accel, previous_value, jerk_u, 
              or str(CS.out.gearShifter) != "drive" or longitudinal_interlock_active(CS))
   previous_phase = controller.phase
   smooth_lead_stop = False
-  if CS.CP.carFingerprint in SMOOTH_LEAD_STOP_CAR and not soft_hold:
+  car_fp = getattr(getattr(CS, "CP", None), "carFingerprint", None)
+  if car_fp in SMOOTH_LEAD_STOP_CAR and not soft_hold:
     cp_params = getattr(CS, "control_params", None) or getattr(CS, "op_params", None)
     if cp_params is not None:
       try:
@@ -62,6 +63,7 @@ def apply_canfd_stopping(values, CS, controller, accel, previous_value, jerk_u, 
     held=CS.canfdSccHoldActive, accel=accel, previous_value=previous_value,
     jerk_u=max(0.0, min(jerk_u, 5.0)), jerk_l=max(1.0, min(jerk_l, 5.0)),
     smooth_lead_stop=smooth_lead_stop,
+    a_ego=CS.out.aEgo,
   )
   if blocked or values["ACCMode"] != 1:
     values.update(StopReq=0, aReqRaw=0.0, aReqValue=0.0, AccelLimitBandLower=0.0)

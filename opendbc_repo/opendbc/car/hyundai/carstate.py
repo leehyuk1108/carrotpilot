@@ -2176,7 +2176,7 @@ class CarState(CarStateBase):
     in_ramp_zone = frw_info in VEHICLE_NAVI_RAMP_FRWINFO_VALUES
     # 고속도로 본선에서는 차선변경 깜빡이만으로 램프 커브 감속 프로파일이 오발동하지 않도록 램프 링크 진입을 확인한다 (EV6/AD 제외).
     on_ramp = link_class in (2, 3)
-    allow_mainline_blinker = self.CP.carFingerprint in HKG_EXCLUDED_FINGERPRINTS
+    allow_mainline_blinker = getattr(getattr(self, "CP", None), "carFingerprint", None) in HKG_EXCLUDED_FINGERPRINTS
     blinker_matches_exit = ((on_ramp or allow_mainline_blinker) and not tbt_suppresses_blinker and single_blinker and
                             expected_exit_side in (1, 2) and blinker_side == expected_exit_side)
 
@@ -3299,7 +3299,9 @@ class CarState(CarStateBase):
       if not hasattr(self, "vehicleNaviGv80SteerHistory"):
         self.vehicleNaviGv80SteerHistory = deque(maxlen=VEHICLE_NAVI_GV80_RESET_STEER_WINDOW_FRAMES)
       self.vehicleNaviGv80SteerHistory.append(abs(float(ret.steeringAngleDeg)))
-    self.vehicleNaviGv80YawDeltaHistory.append(float(ret.yawRate) * 0.01 * 57.2957795)
+    if not hasattr(self, "vehicleNaviGv80YawDeltaHistory"):
+      self.vehicleNaviGv80YawDeltaHistory = deque(maxlen=VEHICLE_NAVI_GV80_RESET_STEER_WINDOW_FRAMES)
+    self.vehicleNaviGv80YawDeltaHistory.append(float(getattr(ret, "yawRate", 0.0) or 0.0) * 0.01 * 57.2957795)
     ret.vehicleNaviCurveDistance = 0.0
     ret.vehicleNaviCurveSpeed = 0.0
     ret.vehicleNaviCurveCurvature = 0.0
@@ -3362,7 +3364,7 @@ class CarState(CarStateBase):
     range_section_active = 0 < range_avg_speed <= VEHICLE_NAVI_RANGE_AVG_MAX_SPEED
 
     if self.navi_segment_4b9 is not None:
-      if self.CP.carFingerprint not in HKG_EXCLUDED_FINGERPRINTS:
+      if getattr(getattr(self, "CP", None), "carFingerprint", None) not in HKG_EXCLUDED_FINGERPRINTS:
         # 설정 2번(경로 일치 방지턱 필터)에서는 같은 CAN 묶음의 FF 패딩 직전 비패딩 경로를 복구한다.
         sample = latest_route_segment(
           cp, self.navi_segment_msg, self.navi_segment_4b9, byte_fields=VEHICLE_NAVI_SEGMENT_BYTES,
@@ -3583,7 +3585,7 @@ class CarState(CarStateBase):
     self._consume_vehicle_navi_ramp_and_stub(cp)
     tbt_pending = self._update_vehicle_navi_tbt(cp, ret, link_class)
     self._update_gv80_navi_match_output(ret, link_class, hda_fresh)
-    if (self.CP.carFingerprint not in HKG_EXCLUDED_FINGERPRINTS and
+    if (getattr(getattr(self, "CP", None), "carFingerprint", None) not in HKG_EXCLUDED_FINGERPRINTS and
         not alt_navi_arch and not getattr(self, "gv80_navi", False) and
         not self.canfd_ev4_navi and
         getattr(ret, "vehicleNaviMappedLaneCount", 0) == 0 and
