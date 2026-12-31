@@ -22,7 +22,7 @@
     11: { file: "tici_disengaged.wav" },
     12: { file: "traffic_sign_green.wav" },
     13: { file: "traffic_sign_changed.wav" },
-    14: { file: "audio_lane_change.wav" },
+    14: { file: "audio_lane_change.wav", once: true },
     15: { file: "audio_stopping.wav" },
     16: { file: "audio_auto_hold.wav" },
     17: { file: "audio_engage.wav" },

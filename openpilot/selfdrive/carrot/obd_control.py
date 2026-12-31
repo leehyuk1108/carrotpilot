@@ -764,6 +764,7 @@ class ObdControl:
     self.test_sent = 0         # lamp-test bits of a frame that went out with no confirmed AE 00 since
     self.turn_lit = False      # a turn-lamp frame went out and no release was confirmed since
     self.flash_lit = False     # the flashing side's lamps may be lit (a flash ON went out, no OFF confirmed since)
+    self.flash_for = None      # what that ON was for: (side, whether nobody asked for it: own_side)
     self.flash_edge = None     # the phase of a flash edge whose request is on its way (_flash), else None
     self.beat = None           # when the lamps of the flash under way (or the next one) go on; None: out of its rhythm
     self.beat_new = False      # no flash of this side went out yet
@@ -843,6 +844,7 @@ class ObdControl:
     self.turn_end_fails = 0
     self.turn_release_fails = 0
     self.turn_gave_up = False   # the BCM kept refusing releases in this hold: no more lighting until it ends
+    self.gave_up_own = False    # ... in a move the model made on its own: with those lamps back, a request may light again
     self.owed_next = 0   # which owed dongle to try next (they take turns while one cannot be reached)
     self.hold = LaneChangeHold()
     self.armed = None        # the side a lane change will flash as soon as the driver's lever, on for it now, goes off
@@ -1229,7 +1231,7 @@ class ObdControl:
     if hazard:
       side = "hazard"
     side = self._check_side(t, side, cs)
-    if side is not None and self.hold.own:
+    if side in ("left", "right") and self.hold.own:
       self.own_side = side
     elif side == self.own_side or self.turn_side != self.own_side:   # asked for by now, or let go
       self.own_side = None
@@ -1605,6 +1607,8 @@ class ObdControl:
       return
     if side is None and self.hold.side is None and self.md_fresh and not driver:
       self.turn_gave_up = False   # the change itself is over, not just a lever, hazard or stale moment
+    if self.gave_up_own and side is not None and side != self.own_side and not self.turn_session:
+      self.turn_gave_up = self.gave_up_own = False
     if self.turn_gave_up:
       side, night, test, hb = None, False, 0, False   # the BCM kept refusing to let a lamp go: nothing lit until this
                                                       # change is over
@@ -1694,6 +1698,7 @@ class ObdControl:
       self.error = f"BCM answer to turn release: {st}"
       if self.turn_release_fails >= TURN_END_FORCE_TRIES:
         self.turn_gave_up = True   # stuck lit: stop flashing for this hold and end device control
+        self.gave_up_own = self.flash_for is not None and self.flash_for[1]
         if side is None:
           self.night_gave_up = self.night_gave_up or night   # (the flash end carries no test bit: nothing to blame)
         self._turn_end(t, force=True)
@@ -1750,7 +1755,7 @@ class ObdControl:
       return
     self.turn_lit = True   # sent: it may have taken even without a confirmation, so a release follows either way
     if side is not None:
-      self.flash_lit = True
+      self.flash_lit, self.flash_for = True, (side, side == self.own_side)
       self.beat = due = t if self.beat_new else self._due(t)   # the first flash starts the rhythm
       self.beat_new = self.last_flash = False
       self.flash_pass = bool(self.pass_signal)
@@ -2323,7 +2328,9 @@ class ObdControl:
       status["armed"] = self.armed   # b1_alerts looks as often as during a flash: the cluster's first one is on time too
       # ... and the board may go on by itself the moment the lever's signal ends: the dongle is there and ready for it
       status["take"] = connected and (self.turn_ready or self.turn_held) and not self.turn_gave_up and self._may_light()
-    status["flash"] = bool(self.turn_side and (self.flash_lit if self.flash_edge is None else self.flash_edge))
+    # (an OFF that failed leaves the other side lit: never shown as this one)
+    lit = self.flash_lit and (self.flash_for is None or self.flash_for[0] == self.turn_side) if self.flash_edge is None else self.flash_edge
+    status["flash"] = bool(self.turn_side and lit)
     # Told ahead of the first flash only when nothing but its time is left to wait for (the marker is on disk).
     if self.turn_side and self.beat is not None and connected and \
         (not self.beat_new or self.turn_ready or self.turn_held and not self.turn_session):

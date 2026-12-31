@@ -707,7 +707,7 @@ def main(demo=False):
   # messaging
   pm = PubMaster(["modelV2", "drivingModelData", "cameraOdometry"])
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl", "selfdriveState", "liveDelay", "carrotMan", "radarState",
-                  "onroadEvents", "roadMarks"])
+                  "onroadEvents", "roadMarks", "controlsState"])
 
   publish_state = PublishState()
   from openpilot.selfdrive.navigation.map_client import MapInput
@@ -1008,8 +1008,8 @@ def main(demo=False):
       modelv2_send.modelV2.meta.autoLaneChange = DH.auto_change
       # The model may go over to the next lane on its own: the lamp and a message (ModelLaneMove). Only from fresh messages.
       steers = model_output_valid and all(sm.valid[s] and sm.alive[s] for s in ('carState', 'carControl')) and \
-        sm['carControl'].latActive and not DH.by_lane_lines(v_ego)
-      route = sm['carrotMan'] if sm.valid['carrotMan'] and sm.alive['carrotMan'] else None
+        sm['carControl'].latActive and not (sm.alive['controlsState'] and sm['controlsState'].activeLaneLine)   # the lines steer
+      route = sm['carrotMan'] if sm.seen['carrotMan'] and sm.valid['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5 else None
       modelv2_send.modelV2.meta.modelLaneChange = lane_move.update(
         modelv2_send.modelV2, car_state, steers, DH.nobody_asks('none' if route is None else route.atcType),
         0 if route is None else route.xTurnInfo, 0. if route is None else route.xDistToTurn) or 'none'

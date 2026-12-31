@@ -367,3 +367,12 @@ def test_immediate_stop_if_bsm_or_control_inactive(scene):
   assert scene.tick(0).audible_alert == AudibleAlert.prompt
   scene.driver.state_machine.state = State.disabled
   assert scene.tick(1) is EmptyAlert
+
+
+def test_a_move_the_model_starts_on_its_own_in_the_same_tick_costs_no_proposal(scene):
+  scene.silent(40)
+  for frame in range(3):     # the first of these is the tick of the check (test_native_warning_preempts_without_retrigger)
+    assert scene.tick(frame, log.OnroadEvent.EventName.modelLaneChange).alert_type == "modelLaneChange/permanent"
+    assert scene.advisory.phase == "idle" and scene.advisory.cooldown == 0.
+  shown = [scene.tick(frame).alert_type for frame in range(10, 500, 10)]
+  assert "overtakeLeftCheck/warning" in shown     # it comes once that move is over

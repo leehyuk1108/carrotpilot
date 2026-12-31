@@ -146,7 +146,7 @@ Added 2026-12-31. The driving model sometimes goes over to the next lane with no
 - The model's path 3 seconds ahead (15-50 m) has left its place in the lane by more than **0.8 m**, if the route's next turn is within 300 m and to the same side. Otherwise by more than **1.2 m**. It also has to get closer to the line it goes over by at least half of that: where only the other line runs off, nothing is announced.
 - The path runs along the road. More than 8 degrees off the lane line counts as a turn and is not announced.
 - There is room for a lane (2.2 m) between the line on that side and the road edge.
-- openpilot steers, at 15 km/h or more, with no turn signal, hazards, lane change or turn asked for, and no hand on the wheel in the last 2 seconds. Not while the lane lines steer (`UseLaneLineSpeed`).
+- openpilot steers, at 15 km/h or more, with no turn signal, hazards, lane change or turn asked for, and no hand on the wheel in the last 2 seconds. Not while openpilot follows the lane lines instead of the model's path (`UseLaneLineSpeed`).
 
 **When it ends**: once the path has stayed in the lane for 1 second (3 seconds at least, 8 at most). When the model's path turns to the other side for 0.3 seconds, and at once with the lever, a push against it, or when openpilot stops steering. After the full 8 seconds that side is announced again only once the path has come back into the lane.
 

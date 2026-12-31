@@ -118,7 +118,6 @@ class DesireHelper:
     self.laneChangeNeedTorque = 0
     self.laneChangeBsd = 0
     self.laneLineCheck = 0
-    self.use_lane_line_kph = 0
     self.laneChangeDelay = 0.0
     self.laneChangeMinSpeed = self._read_min_speed()  # m/s, 0 = no minimum; from the first frame on, not 5 s later
     self.blinkerLatchedTurn = 0.0  # m/s, 0 = off
@@ -170,7 +169,6 @@ class DesireHelper:
       self.laneChangeNeedTorque = self.params.get_int("LaneChangeNeedTorque")
       self.laneChangeBsd = self.params.get_int("LaneChangeBsd")
       self.laneLineCheck = self.params.get_int("LaneLineCheck")
-      self.use_lane_line_kph = self.params.get_int("UseLaneLineSpeed")
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
       self.laneChangeMinSpeed = self._read_min_speed()
       self.blinkerLatchedTurn = self.params.get_int("BlinkerLatchedTurn") * CV.KPH_TO_MS
@@ -683,10 +681,6 @@ class DesireHelper:
     return self.lane_change_state == LaneChangeState.off and self.turn_direction == TurnDirection.none and \
       self.desire == log.Desire.none and none == self.blinker_hold_direction == self.auto_change == self.bsm_abort_alert and \
       self._atc_side(atc_type) == BLINKER_NONE
-
-  def by_lane_lines(self, v_ego: float) -> bool:
-    """The lane lines steer (UseLaneLineSpeed), not the model's path"""
-    return 0 < self.use_lane_line_kph <= v_ego * CV.MS_TO_KPH
 
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *, stock_sample_fresh=False,
              carrot_fresh=False, radar_fresh=False, road_view=None):

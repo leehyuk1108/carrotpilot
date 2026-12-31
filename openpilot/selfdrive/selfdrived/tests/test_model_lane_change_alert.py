@@ -79,5 +79,5 @@ def test_it_comes_with_its_sound_under_every_warning_and_with_always_lateral_alo
     return sounds
   alone = shown(types=(ET.PERMANENT,))
   assert alone[19][0] == '' and set(alone[20:]) == {('modelLaneChange/permanent', AudibleAlert.laneChange)}   # from its first frame
-  for name in (EventName.steerSaturated, EventName.brakeNoResponse, EventName.fcw):
+  for name in (EventName.steerSaturated, EventName.brakeNoResponse, EventName.fcw, EventName.radarCutin):
     assert not any('modelLaneChange' in kind for kind, _ in shown(name))

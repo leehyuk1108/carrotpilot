@@ -108,12 +108,8 @@ class ModelLaneMove:
     against = carstate.steeringPressed and carstate.steeringTorque * sign > 0.0   # the torque grows to the left
     turned_away = -carstate.steeringAngleDeg * sign < -WHEEL_DEG                  # and so does the angle
     seen, lasted = self._look(model, carstate.vEgo, self.side), now - self.began
-    if seen is not None:   # without the lines there is nothing to tell by
-      settled = self._held('settled', seen[0] < SETTLED_M, now)
-      back = self._held('back', seen[0] < -OTHER_WAY_M, now)
-    else:
-      settled = now - self.since['settled'] if 'settled' in self.since else -1.0
-      back = -1.0
+    settled = self._held('settled', seen is not None and seen[0] < SETTLED_M, now)   # without the lines there is nothing to tell by
+    back = self._held('back', seen is not None and seen[0] < -OTHER_WAY_M, now)
     if lasted >= MAX_S:
       self.spent = self.side
     if against or turned_away or back >= OTHER_WAY_S or lasted >= MAX_S or (lasted >= MIN_S and settled >= SETTLED_S):
@@ -150,7 +146,7 @@ class ModelLaneMove:
   @staticmethod
   def _leaves(seen, by):
     moved, over, bend, room = seen
-    return moved >= by and over is not None and over >= by / 2 and bend <= BEND_DEG and room >= ROOM_M
+    return moved >= by and over is not None and over >= by / 2 and abs(bend) <= BEND_DEG and room >= ROOM_M
 
 
 def _points(line):

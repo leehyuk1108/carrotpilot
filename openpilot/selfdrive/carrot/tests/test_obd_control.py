@@ -739,6 +739,51 @@ def test_the_status_says_whose_lamp_it_is_until_it_is_out(tmp_path):
   assert seen() == ("right", False, "right")
 
 
+@pytest.mark.parametrize("answer", ["refused", "none"])
+def test_a_side_that_would_not_go_off_is_not_shown_as_the_one_asked_for_since(tmp_path, answer):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  run_for(r, 0.15, own_move("left"), car())
+  assert r.ctl.flash_lit and r.ctl.turn_side == "left"
+  r.answers[oc.turn_frame(0)] = answer
+  n = len(r.sent)
+  while oc.TURN_ON["right"] not in r.sent and len(r.sent) - n < oc.TURN_END_FORCE_TRIES:
+    r.step(0.05, own_move("left", hold="right"), car())
+    raw = json.loads(Path(r.ctl.status_path).read_text())
+    assert not raw["flash"] and raw["turn_ack"] is None, raw
+
+
+@pytest.mark.parametrize("asked", ["left", "right", "hazard"])
+def test_a_given_up_move_of_the_model_does_not_keep_what_is_asked_for_dark(tmp_path, asked):
+  """No frame in between with nothing to flash: the move goes on while the button or ATC comes."""
+  r = turn_rig(tmp_path, params=dict(ObdTurnButtons=True))
+  r.step(1.0)
+  run_for(r, 0.1, own_move("left"), car())
+  r.answers[oc.turn_frame(0)] = "refused"
+  for _ in range(100):
+    r.step(0.05, own_move("left"), car())
+    if r.ctl.turn_gave_up and not r.turn_held:
+      break
+  r.answers.clear()
+  n = len(r.sent)
+  run_for(r, 1.0, own_move("left"), car())
+  assert ae(r, n) == [] and r.ctl.turn_gave_up      # the move itself stays dark until it is over
+  if asked == "hazard":
+    r.params.v["ObdHazardLamp"] = True
+  run_for(r, 1.0, own_move("left", **({} if asked == "hazard" else {"hold": asked})), car())
+  assert r.ctl.turn_side == asked and r.ctl.turn_ack_side == asked and not r.ctl.turn_gave_up
+
+
+def test_the_hazards_from_the_web_are_never_the_models(tmp_path):
+  r = turn_rig(tmp_path, params=dict(ObdTurnButtons=True))
+  r.step(1.0)
+  run_for(r, 0.5, own_move("left"), car())
+  r.params.v["ObdHazardLamp"] = True
+  run_for(r, 1.0, own_move("left"), car())
+  raw = json.loads(Path(r.ctl.status_path).read_text())
+  assert (raw["turn"], raw["turn_own"]) == ("hazard", False)
+
+
 def test_the_models_own_lane_change_flashes_from_the_first_frame_and_gives_the_lamps_back(tmp_path):
   r = turn_rig(tmp_path)
   run_for(r, 1.0, own_move("none"), car())

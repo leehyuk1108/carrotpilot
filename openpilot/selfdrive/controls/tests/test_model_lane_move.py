@@ -72,6 +72,12 @@ def test_not_for(md):
   assert set(run(Move(), 2.0, md, turn=1, turn_m=100.0)) == {None}
 
 
+def test_not_for_a_path_that_has_turned_back_by_the_horizon():
+  md = model(0.0)
+  md.position.y = [-0.12 * x if x <= 30 else -3.6 + 0.18 * (x - 30) for x in md.position.x]
+  assert set(run(Move(), 2.0, md)) == {None}
+
+
 def test_a_turn_the_other_way_of_a_bend_counts_from_the_line():
   assert run(Move(), 1.0, model(1.6, bend=0.003))[-1] == 'left'
 
@@ -99,6 +105,16 @@ def test_it_goes_off_once_the_car_is_in_the_new_lane():
   assert set(run(m, 1.0, model(2.0, probs=(.1, .1, .1, .1)))) == {'left'}   # no lines while it goes over
   got = run(m, 3.0, model(0.1))
   assert 0.9 < got.index(None) * DT_MDL < 1.1 and set(got[got.index(None):]) == {None}
+
+
+def test_frames_without_the_lines_do_not_count_as_back_in_the_lane_or_the_other_way():
+  m, blind = Move(), model(0.0, probs=(.1, .1, .1, .1))
+  run(m, 3.5, model(2.0))
+  run(m, DT_MDL, model(0.1))
+  assert set(run(m, 2.0, blind)) == {'left'}
+  run(m, DT_MDL, model(2.0, 'right'))
+  run(m, 0.5, blind)
+  assert run(m, DT_MDL, model(2.0, 'right')) == ['left']
 
 
 def test_a_path_that_comes_straight_back_does_not_make_it_flicker():

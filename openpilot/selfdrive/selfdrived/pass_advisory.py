@@ -123,6 +123,7 @@ class PassAdvisory:
     current = state.AM.current_alert
     busy = current is not EmptyAlert and current.alert_type not in CHECK_TYPES
     busy = busy or state.events.contains(ET.WARNING) or cs.leftBlindspot or cs.rightBlindspot
+    busy = busy or log.OnroadEvent.EventName.modelLaneChange in state.events.names   # it would hide the check from this tick on
     self.notice = None
     side = self.update(state, cs, now, obscured=busy)
     if side is not None and ET.WARNING in state.state_machine.current_alert_types:
