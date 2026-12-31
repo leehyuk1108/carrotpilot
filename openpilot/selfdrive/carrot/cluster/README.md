@@ -404,13 +404,24 @@ worker also explicitly selects `SCHED_OTHER` before `ls-remote`/`fetch`.
 Native H.264 callback output is queued as complete access units. The bounded
 queue retains the latest codec config, keyframe, and frame without waiting for
 USB; stale access units are dropped and reported instead of failing the run.
-Ambient USB brightness follows the selected theme: dark 20%, light 60%.
-Auto uses KST, light from 06:00 through 17:59 and dark otherwise. Legacy manual
-brightness arguments/Params and live exposure do not override these levels.
+USB brightness uses `ClusterHudBrightness` (0 automatic, 1–100 fixed).
+In Carrot Web, open Connected devices → External HUD → Basic.
+`ClusterHudBrightnessSource` selects the wide camera (0, default) or the
+vehicle light sensor (1). A vehicle adapter supplies fresh `carState.stockAmbientLevel`
+counts in the range 256–1022 and 0 when unavailable. The renderer never reads
+the CAN bus directly. It filters vehicle readings over 0.8 s and falls back to
+the warm camera filter if the vehicle signal is missing or invalid.
+If neither source has a target, the theme supplies 20% (dark) or 60% (light).
+`ClusterHudCameraBrightnessScale` and `ClusterHudVehicleBrightnessScale`
+apply to their own source (10–200%, default 100%). Automatic targets including
+the theme are bounded by `ClusterHudAutoBrightnessMin` and
+`ClusterHudAutoBrightnessMax` (default 1–100%). The maximum wins if they cross.
+Fixed brightness bypasses both scales and limits. Panel fade and shutdown still apply.
 Output gating still turns the panel off. `ClusterHudOrientation` supports `0`
 (0 degrees) and `2` (180 degrees); values `1` and `3` are ignored. The existing
 web settings UI stores both Params without a custom slider path. The running
-HUD checks theme-derived brightness and stored orientation every 100 ms. Brightness
+HUD checks brightness and stored orientation every 100 ms and refreshes
+the automatic brightness preferences every 500 ms. Brightness
 applies without restarting. A managed H.264 orientation change exits cleanly
 and autorun relaunches immediately. The new stream uses the captured
 `10, 111, 112, 13, 14, 52, 102, 15, 17` setup sequence, including the selected

@@ -565,10 +565,15 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   hud = next(group for group in external["groups"] if group["id"] == "DISP_HUD")
   basic = next(group for group in hud["groups"] if group["id"] == "HUD_BASIC")
   screen = next(group for group in hud["groups"] if group["id"] == "HUD_SCREEN")
-  assert basic["params"][:4] == [
+  assert basic["params"][:9] == [
     "ClusterHud",
     "ClusterHudOutput",
     "ClusterHudBrightness",
+    "ClusterHudBrightnessSource",
+    "ClusterHudCameraBrightnessScale",
+    "ClusterHudVehicleBrightnessScale",
+    "ClusterHudAutoBrightnessMin",
+    "ClusterHudAutoBrightnessMax",
     "ClusterHudOrientation",
   ]
   assert screen["params"] == [
@@ -591,6 +596,25 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"ClusterHudBrightness", {PERSISTENT, INT, "0"}}' in params_keys
+  source = by_name["ClusterHudBrightnessSource"]
+  assert source["control"] == "select"
+  assert source["options"]["ko"] == ["콤마 광각 카메라", "차량 조도센서"]
+  categories = build_menu_categories(settings, by_name)
+  rendered = next(section for category in categories for group in category["groups"]
+                  for section in group["sections"] if section["id"] == "HUD_BASIC")
+  assert rendered["items"][:9] == basic["params"][:9]
+  for name, low, high, default in (
+    ("ClusterHudBrightnessSource", 0, 1, 0),
+    ("ClusterHudCameraBrightnessScale", 10, 200, 100),
+    ("ClusterHudVehicleBrightnessScale", 10, 200, 100),
+    ("ClusterHudAutoBrightnessMin", 1, 100, 1),
+    ("ClusterHudAutoBrightnessMax", 1, 100, 100),
+  ):
+    item = by_name[name]
+    assert (item["min"], item["max"], item["default"], item["unit"]) == (low, high, default, 1)
+    assert f'{{"{name}", {{PERSISTENT, INT, "{default}"}}}}' in params_keys
+    if item is not source:
+      assert item["display_unit"] == "percent"
   assert '{"ClusterHudOrientation", {PERSISTENT, INT, "0"}}' in params_keys
   assert '{"ClusterHudPanelLayout", {PERSISTENT, INT, "0"}}' in params_keys
   assert '{"ClusterHudDisplayMode", {PERSISTENT, INT, "1"}}' in params_keys

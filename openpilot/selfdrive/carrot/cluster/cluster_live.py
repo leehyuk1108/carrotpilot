@@ -190,6 +190,31 @@ def live_route_parser() -> RouteLogParser:
     return RouteLogParser(recompute_cutins=False)
 
 
+class HudAmbientLight:
+    """Convert stockAmbientLevel counts into a stable HUD target, independently of render FPS."""
+
+    def __init__(self) -> None:
+        self.last_t: float | None = None
+        self.filtered = 0.0
+        self.percent = 0
+
+    def sample(self, level: int | None, now: float) -> int | None:
+        if level is None or not 256 <= level < 1023:
+            self.last_t = None
+            return None
+        # ssikssik's light curve uses relative counts, not lux. Saturate at 500.
+        target = 30.0 + 70.0 * math.sqrt(min(level - 256, 244) / 244.0)
+        if self.last_t is None or not 0 <= now - self.last_t <= 1.5:
+            self.filtered = target
+            self.percent = round(target)
+        else:
+            self.filtered += (target - self.filtered) * (1.0 - math.exp(-(now - self.last_t) / 0.8))
+            if abs(self.filtered - self.percent) >= 2.0:
+                self.percent = round(self.filtered)
+        self.last_t = now
+        return self.percent
+
+
 class OpenpilotLiveSource:
     def __init__(self, include_can: bool = False, timeout_ms: int = 0) -> None:
         try:
@@ -208,6 +233,7 @@ class OpenpilotLiveSource:
             self.log = None
         self.services = list(LIVE_SERVICES_BASE + (LIVE_CAN_SERVICES if include_can else ()))
         self.sm = messaging.SubMaster(self.services)
+        self._ambient = HudAmbientLight()
         self.parser = live_route_parser()
         self.parser.trip_report_tracker.set_onroad(False)
         self.timeout_ms = max(0, int(timeout_ms))
@@ -991,6 +1017,14 @@ class OpenpilotLiveSource:
         text = f"live {can_status} alive={alive}/{len(self.services)} upd={updated} state={fps:.1f}Hz radar={radar_count} detected={detected_count}"
         self._profile_add("source.live.status_text", profile_stage)
         return text
+
+    def vehicle_brightness_percent(self, now: float) -> int | None:
+        # The car adapter already expires old LIGHT_SENSOR samples. Also reject a stalled carState stream.
+        car = self._service_data("carState") if self._service_alive("carState") and self._service_valid("carState") else None
+        level = None
+        if safe_get(car, "canValid", False) and not safe_get(car, "canTimeout", False):
+            level = safe_optional_int(car, "stockAmbientLevel")
+        return self._ambient.sample(level, now)
 
     def wide_camera_exposure(self) -> tuple[float | None, int | None]:
         """(exposure %, frame id) of the wide road camera while its state is alive, else (None, None): the input of

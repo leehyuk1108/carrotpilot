@@ -13,7 +13,12 @@ from pathlib import Path
 
 import cluster_ar
 from cluster_config import (
+    CLUSTER_AUTO_BRIGHTNESS_MAX_PARAM,
+    CLUSTER_AUTO_BRIGHTNESS_MIN_PARAM,
     CLUSTER_BRIGHTNESS_PARAM,
+    CLUSTER_BRIGHTNESS_SOURCE_PARAM,
+    CLUSTER_CAMERA_BRIGHTNESS_SCALE_PARAM,
+    CLUSTER_VEHICLE_BRIGHTNESS_SCALE_PARAM,
     CLUSTER_CAMERA_VIEW_MODE_PARAM,
     CLUSTER_CAMERA_VIEW_MODE_ROAD_CAMERA,
     CLUSTER_DISPLAY_MODE_LAYOUT3,
@@ -392,6 +397,11 @@ class ClusterUsbFpsReader:
 class ClusterHudBrightnessParamReader:
     def __init__(self) -> None:
         self._params = None
+        self._next_auto_read = 0.0
+        self.vehicle_enabled = False
+        self.camera_scale = self.vehicle_scale = 100
+        self.lower, self.upper = 1, 100
+        self.active_source = "theme"
         try:
             from openpilot.common.params import Params
 
@@ -406,6 +416,25 @@ class ClusterHudBrightnessParamReader:
             return normalize_cluster_brightness_percent(self._params.get_int(CLUSTER_BRIGHTNESS_PARAM))
         except Exception:
             return 0
+
+    def _value(self, key: str, low: int, high: int, default: int) -> int:
+        if self._params is None:
+            return default
+        try:
+            value = self._params.get_int(key)
+            return value if low <= value <= high else default
+        except Exception:
+            return default
+
+    def refresh_auto(self, now: float) -> None:
+        if now < self._next_auto_read:
+            return
+        self._next_auto_read = now + 0.5
+        self.vehicle_enabled = self._value(CLUSTER_BRIGHTNESS_SOURCE_PARAM, 0, 1, 0) == 1
+        self.camera_scale = self._value(CLUSTER_CAMERA_BRIGHTNESS_SCALE_PARAM, 10, 200, 100)
+        self.vehicle_scale = self._value(CLUSTER_VEHICLE_BRIGHTNESS_SCALE_PARAM, 10, 200, 100)
+        self.upper = self._value(CLUSTER_AUTO_BRIGHTNESS_MAX_PARAM, 1, 100, 100)
+        self.lower = min(self.upper, self._value(CLUSTER_AUTO_BRIGHTNESS_MIN_PARAM, 1, 100, 1))
 
 
 class ClusterHudOrientationParamReader:
@@ -796,22 +825,38 @@ def resolved_usb_brightness(
     auto_enabled: bool,
     theme_mode: str = "auto",
     camera: CameraBrightness | None = None,
+    reader: "ClusterHudBrightnessParamReader | None" = None,
     now: float | None = None,
 ) -> int:
-    """The TURZX brightness: ClusterHudBrightness (or --usb-brightness) 1-100 as set in Carrot Web; 0 is automatic,
-    from the wide road camera like the Navdy ambient light (`camera`, fed every call so it is ready when 0 is picked),
-    and from the theme (dark 20%, light 60%, with ClusterHudTheme's KST schedule) while the camera has no value."""
+    """Keep the wide camera warm for instant fallback. Manual values bypass all automatic adjustments."""
     camera_brightness = None
     if camera is not None:
+        if now is None:
+            now = time.monotonic()
         read = getattr(live_source, "wide_camera_exposure", None)
         exposure, frame = read() if callable(read) else (None, None)
-        camera_brightness = camera.update(exposure, time.monotonic() if now is None else now, frame)
+        camera_brightness = camera.update(exposure, now, frame)
     setting = int(setting)
     if setting > 0:
         return min(100, setting)
-    if camera_brightness is not None:
-        return camera_brightness
-    return cluster_theme_brightness_percent(theme_mode)
+    if reader is None or not auto_enabled:
+        return camera_brightness if camera_brightness is not None else cluster_theme_brightness_percent(theme_mode)
+
+    if now is None:
+        now = time.monotonic()
+    reader.refresh_auto(now)
+    vehicle = live_source.vehicle_brightness_percent(now) if reader.vehicle_enabled and live_source is not None else None
+    if vehicle is not None:
+        reader.active_source = "vehicle"
+        target = (vehicle * reader.vehicle_scale + 50) // 100
+    elif camera_brightness is not None:
+        reader.active_source = "camera"
+        target = (camera_brightness * reader.camera_scale + 50) // 100
+    else:
+        reader.active_source = "theme"
+        target = cluster_theme_brightness_percent(theme_mode)
+    # Panel wake, fade and shutdown still apply after these limits, including a true zero when the panel is off.
+    return min(reader.upper, max(reader.lower, target))
 
 
 def build_rgba_color_test_pattern(width: int, height: int) -> bytearray:
@@ -1070,6 +1115,7 @@ def run_demo(
         None,
         auto_enabled=usb_brightness_auto_enabled,
         theme_mode=active_theme_mode,
+        reader=usb_brightness_param_reader,
     )
     # Woken with the ignition off for a layout 3 screen: the panel starts dark and fades in (PanelFade).
     panel_wake = hud_mode_watch is not None and ClusterHudOutputGateParamReader().wakes_for_screen()
@@ -2058,6 +2104,7 @@ def run_demo(
                     auto_enabled=usb_brightness_auto_enabled,
                     theme_mode=renderer.theme_mode,
                     camera=usb_camera_brightness,
+                    reader=usb_brightness_param_reader,
                 )
                 lit = panel_lit(
                     renderer.cluster_screen if renderer.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3 else None,
@@ -2074,8 +2121,10 @@ def run_demo(
                     and was_settled
                     and panel_fade.settled
                 ):
-                    exposure = usb_camera_brightness.exposure()
-                    print(f"TURZX auto brightness {next_usb_brightness}% (camera exposure {exposure}%)", flush=True)
+                    source = usb_brightness_param_reader.active_source if usb_brightness_param_reader else "camera"
+                    if source == "camera":
+                        source = f"camera exposure {usb_camera_brightness.exposure()}%"
+                    print(f"TURZX auto brightness {next_usb_brightness}% ({source})", flush=True)
                 next_orientation = usb_orientation_param_reader.read()
                 if next_orientation in (0, 2) and next_orientation != active_orientation:
                     if h264_pipeline is not None and hud_mode_watch is not None:

@@ -10,13 +10,20 @@ from hud import require_usb_display, wait_for_usb_display
 def test_host_switch_is_independent_but_ignition_and_preferences_are_forwarded(monkeypatch):
   import base64
   import hud
+  import hud_protocol
   settings = {'ClusterHud': '0', 'IsOnroad': '0', 'ClusterHudDebug': '0', 'ClusterHudBrightness': '42'}
+  auto = {'ClusterHudBrightnessSource': '1', 'ClusterHudCameraBrightnessScale': '80',
+          'ClusterHudVehicleBrightnessScale': '125', 'ClusterHudAutoBrightnessMin': '3', 'ClusterHudAutoBrightnessMax': '70'}
+  assert set(auto) <= set(hud_protocol.PARAMS)
+  assert {'carState', 'wideRoadCameraState'} <= set(hud_protocol.SERVICES)
+  settings.update(auto)
   monkeypatch.setattr(hud, 'read_snapshot', lambda: (1., {'params': {
     key: base64.b64encode(value.encode()).decode() for key, value in settings.items()}}))
   params = hud.DisplayParams()
   assert params.get_int('ClusterHud') == 1
   assert not params.get_bool('IsOnroad') and params.get_int('ClusterHudDebug') == 0
   assert params.get_int('ClusterHudBrightness') == 42
+  assert all(params.get_int(key) == int(value) for key, value in auto.items())
   settings['IsOnroad'] = '1'
   params.next_read = 0.
   assert params.get_bool('IsOnroad') and params.get_int('ClusterHud') == 1

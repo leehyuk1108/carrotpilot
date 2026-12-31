@@ -48,6 +48,20 @@ test("a declared auto_value shows Automatic, every other value its number", () =
   context.LANG = "ko";
 });
 
+test("HUD auto brightness scales and limits are adjustable percentages, including 100 and 200", () => {
+  context.LANG = "ko";
+  for (const [suffix, low, high] of [["CameraBrightnessScale", 10, 200], ["VehicleBrightnessScale", 10, 200],
+                                     ["AutoBrightnessMin", 1, 100], ["AutoBrightnessMax", 1, 100]]) {
+    context.name = "ClusterHud" + suffix;
+    context.p = catalog.params.find((item) => item.name === context.name);
+    assert.equal(context.normalizeSettingValue("0"), low);
+    assert.equal(context.normalizeSettingValue("250"), high);
+    for (const value of [low, 47, 100, high]) {
+      assert.equal(context.formatSettingDisplayValue(context.p, value), value + "%");
+    }
+  }
+});
+
 test("manual input and reload retain -1, without granting engage an auto mode", () => {
   context.p = volume;
   context.name = volume.name;
