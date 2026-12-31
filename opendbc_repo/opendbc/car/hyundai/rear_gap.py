@@ -23,6 +23,23 @@ def _fresh(parser, name, address, size, now):
           len(parser.dat.get(address, b"")) == size)
 
 
+rear_input_fresh = _fresh
+
+
+def ev4_rear_display_active(camera, now, lfahda, adrv):
+  """True only when fresh 0x1E0 HDA_CntrlModSta > 0 and fresh 0x1EA rear slots are present."""
+  if lfahda is None or adrv is None:
+    return False
+  if not (_fresh(camera, "LFAHDA_CLUSTER", 0x1E0, 16, now) and
+          _fresh(camera, "ADRV_0x1ea", 0x1EA, 32, now)):
+    return False
+  try:
+    hda_status = float(lfahda.get("HDA_CntrlModSta", 0))
+  except (TypeError, ValueError):
+    return False
+  return math.isfinite(hda_status) and hda_status > 0
+
+
 def rear_distance_blocks(values, side, detected_states):
   """A fresh 'none' adds no obstacle; unknown/hidden is never an all-clear."""
   try:
@@ -71,13 +88,15 @@ def rear_lane_change_blocks(camera, bsm, sources, front=None):
 
 
 
-def tbt_bsd_inputs(bsm, now, front=None):
+def tbt_bsd_inputs(bsm, now, front=None, *, ev4_extended=False):
   """Fresh OEM right BSD only; corner distance/display slots have no authority."""
   name = "BLINDSPOTS_REAR_CORNERS"
   if not _fresh(bsm, name, 0x1BA, 24, now):
     return False, True
   values = bsm.vl.get(name, {})
   fields = ("FR_INDICATOR", "INDICATOR_RIGHT_TWO", "INDICATOR_RIGHT_FOUR")
+  if ev4_extended:
+    fields += ("INDICATOR_RIGHT_THREE", "WARNING_RIGHT_STAGE2")
   if any(key not in values for key in fields):
     return False, True
   right_blocked = any(values[key] != 0 for key in fields)

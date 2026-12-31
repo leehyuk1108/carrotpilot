@@ -980,11 +980,16 @@ def main(demo=False):
       DH.model_drives(getattr(model, 'active', False) is True, desire_history_clearable(model, usbgpu_model_loaded))
       if DH.pass_nudge is not None:
         DH.pass_nudge.model_valid = model_output_valid and not vipc_dropped_frames
+      _ind_valid = (model_output_valid and not vipc_dropped_frames and sm.valid['carState'] and sm.alive['carState'] and
+                    car_state.canValid and time.monotonic() - sm.recv_time['carState'] < .35)
+      _long_ok = bool(_ind_valid and sm.valid['carControl'] and sm.alive['carControl'] and
+                      time.monotonic() - sm.recv_time['carControl'] < .35 and sm['carControl'].longActive)
       DH.update(car_state, modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob,
                 sm['carrotMan'], sm['radarState'], stock_sample_fresh=stock_sample_fresh,
                 carrot_fresh=sm.seen['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5,
                 radar_fresh=sm.valid['radarState'] and sm.alive['radarState'] and time.monotonic() - sm.recv_time['radarState'] < .35,
-                road_view=road_view(sm['roadMarks'] if sm.seen['roadMarks'] else None, meta_main.timestamp_eof))
+                road_view=road_view(sm['roadMarks'] if sm.seen['roadMarks'] else None, meta_main.timestamp_eof),
+                long_active=_long_ok)
       if DH.bsm_aborted:
         # the model's next run must not see the lane-change pulse, or it keeps changing lanes (the desire is a pulse)
         try:
@@ -1008,13 +1013,12 @@ def main(demo=False):
       modelv2_send.modelV2.meta.autoLaneChange = DH.auto_change
       modelv2_send.modelV2.meta.autoLaneChangeWaits = DH.auto_change_waits
       modelv2_send.modelV2.meta.autoLaneChangePosts = DH.posts_ahead or DH.bsm_abort_posts and DH.bsm_abort_alert != log.LaneChangeDirection.none
-      _ind_valid = (model_output_valid and not vipc_dropped_frames and sm.valid['carState'] and sm.alive['carState'] and
-                    car_state.canValid and time.monotonic() - sm.recv_time['carState'] < .35)
       DH.update_external_indicators(
         car_state, modelv2_send.modelV2, sm['carControl'].latActive, sm['carrotMan'],
         carrot_fresh=sm.seen['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5,
         indicator_valid=_ind_valid, indicator_curvature=float(action.desiredCurvature),
         indicator_yaw_rate=float(car_state.yawRate) if _ind_valid else None,
+        long_active=_long_ok,
       )
       modelv2_send.modelV2.meta.autoTurnSignal = DH.auto_turn_signal
       modelv2_send.modelV2.meta.autoTurnSignalLaneChange = DH.auto_turn_signal_lane_change

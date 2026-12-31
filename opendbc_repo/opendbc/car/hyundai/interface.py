@@ -31,6 +31,13 @@ class CarInterface(CarInterfaceBase):
   CarController = CarController
   RadarInterface = RadarInterface
 
+  def update(self, can_packets):
+    ret = super().update(can_packets)
+    # 기본 인터페이스가 CAN 유효성 및 차량 상태를 확정한 뒤 순정 내비 양갈래 분기 매칭을 반영한다.
+    if getattr(self.CS, "fork_receiver", None) is not None:
+      self.CS.fork_receiver.update(self.can_parsers[Bus.pt], self.CS, ret)
+    return ret
+
   @staticmethod
   def _get_params(ret: structs.CarParams, candidate, fingerprint, car_fw, alpha_long, is_release, docs) -> structs.CarParams:
 

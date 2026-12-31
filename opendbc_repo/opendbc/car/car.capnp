@@ -475,6 +475,14 @@ struct CarState {
   stockAmbientLevel @158 :UInt16;
   stockAmbientDark @159 :Bool;
   stockNaviSamples @160 :List(StockNaviSample); # new samples this cycle, never a maneuver request
+  vehicleNaviAdasisForkSide @161 :UInt8; # 0 unavailable, 1 left, 2 right
+  vehicleNaviAdasisForkDistance @162 :Float32; # metres to the mapped split
+  vehicleNaviMappedLaneCount @163 :UInt8; # mapped mainline lane count from 0x4B4/0x363; 0 unknown
+  ev4RearDisplayActive @164 :Bool;
+  rearGapCheckRequired @165 :Bool;
+  ev4RearObjectClear @166 :UInt8;
+  rearGapBlocked @167 :UInt8;
+  vehicleNaviTurnDistanceUnconfirmed @168 :Bool;
 
   struct StockHudLanes {
     receivedMonoTime @0 :UInt64;

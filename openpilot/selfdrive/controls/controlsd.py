@@ -130,6 +130,8 @@ class Controls:
       self.LaC = LatControlTorque(self.CP, self.CI)
     # FrogPilot-parity cars (Traverse/Trailblazer/Trax with NNFF): FrogPilot's curvature limit, lateral delay and pitch
     self.lat_frog_parity = bool(getattr(self.LaC, 'nnff_frogpilot_parity', False))
+    self.hkg_torque_fixes = bool(getattr(self.LaC, 'hkg_torque_fixes', False))
+    self.last_published_torque: float | None = None
     self.lat_accel_limit = self.lat_accel_limit_target = self.read_lat_accel_limit()
     self.lat_jerk_limit = self.read_lat_jerk_limit()
     # laneless half of the minimum-distance clamp (min_distance_clamp.py); its settings are read at 1 Hz below
@@ -186,6 +188,10 @@ class Controls:
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_pose)
     if self.lat_frog_parity and self.sm.updated['liveDelay']:
       self.LaC.update_live_delay(self.sm['liveDelay'].lateralDelay)   # as FrogPilot's controlsd
+    elif self.hkg_torque_fixes and self.sm.updated['liveDelay'] and self.sm.all_checks(['liveDelay']):
+      live_delay = self.sm['liveDelay']
+      if live_delay.status == log.LiveDelayData.Status.estimated:
+        self.LaC.update_live_delay(live_delay.lateralDelay)
 
   def state_control(self):
     CS = self.sm['carState']
@@ -468,10 +474,16 @@ class Controls:
     elif self.CP.steerControlType == car.CarParams.SteerControlType.angle:
       self.steer_limited_by_safety = abs(CC.actuators.steeringAngleDeg - CO.actuatorsOutput.steeringAngleDeg) > \
                                             STEER_ANGLE_SATURATION_THRESHOLD
+    elif self.hkg_torque_fixes:
+      prev_cmd_torque = self.last_published_torque
+      ref_torque = CC.actuators.torque if prev_cmd_torque is None else prev_cmd_torque
+      self.steer_limited_by_safety = abs(ref_torque - CO.actuatorsOutput.torque) > 1e-2
     else:
       self.steer_limited_by_safety = abs(CC.actuators.torque - CO.actuatorsOutput.torque) > 1e-2
 
   def publish(self, CC, lac_log):
+    if self.hkg_torque_fixes:
+      self.last_published_torque = float(CC.actuators.torque) if CC.latActive else None
     CS = self.sm['carState']
 
     # Orientation and angle rates can be useful for carcontroller

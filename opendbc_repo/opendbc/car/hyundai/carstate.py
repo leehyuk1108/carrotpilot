@@ -7,16 +7,18 @@ import ast
 from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs, DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.common.navi_segment import latest_route_segment
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.casper_scc import CasperSccMonitor
 from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
+from opendbc.car.hyundai.navi_fork import LEGACY_FORK, ForkReceiver
 from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
 from opendbc.car.hyundai.stock_can import StockCan
-from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs
-from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, front_bsd, ev4_lane_position
+from opendbc.car.hyundai.rear_gap import ev4_rear_display_active, rear_input_fresh, tbt_bsd_inputs
+from opendbc.car.hyundai.canfd_signals import SteeringRateSign, fresh_values, front_bsd, ev4_lane_position, ev4_mainline_lane_count
 from opendbc.car.hyundai.lane_line_time import lane_line_time
 from opendbc.car.hyundai.vehicle_gps import VehicleGPS, register_vehicle_gps
 from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, Buttons, CarControllerParams, CAMERA_SCC_CAR, HyundaiExtFlags, \
@@ -85,6 +87,8 @@ VEHICLE_NAVI_RANGE_AVG_MAX_SPEED = 255  # Rejects 510 (0x1FE, EV4 0x363 boot inv
 SPEEDCAM_SKIP_MIN_SPEED = 5.0  # m/s; below this + keeps its resume/set-speed role
 SPEEDCAM_GAS_TOK_FRAMES = 40   # matches cruise.py _gas_tok_timer (0.4 s at 100 Hz)
 VEHICLE_NAVI_ROUTE_TIMEOUT_NS = 2_000_000_000
+VEHICLE_NAVI_SEGMENT_BYTES = tuple(f"BYTE_{i}" for i in range(1, 9))
+HKG_EXCLUDED_FINGERPRINTS = {"KIA_EV6", "KIA_EV6_PE", "HYUNDAI_ELANTRA"}
 CANFD_HDA_INFO_MSG = "CANFD_HDA_INFO_364"
 CANFD_NAVI_POSITION_MSG = "CANFD_NAVI_POSITION_363"
 CANFD_NAVI_PROFILE_MSG = "CANFD_NAVI_PROFILE_093"
@@ -141,8 +145,16 @@ VEHICLE_NAVI_POSITION_INVALID_AVG_SPEED = 511
 VEHICLE_NAVI_GV80_BUMP_MAX_OFFSET = 700.0          # 이보다 먼 방지턱 예고는 등록하지 않음
 VEHICLE_NAVI_GV80_BUMP_RESET_KEEP_DISTANCE = 120.0  # 경로 리셋 때 이 거리 이내 방지턱은 보존
 VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_MIN_OFFSET = 250.0  # FRC 5는 250m 이내 근거리 재확인된 지점만 허용
-VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED = 55.0 * CV.KPH_TO_MS  # FRC 5 비고속(55 km/h 이하) 주행에서만 허용
-VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED_LIMIT = 60.0  # 제한속도 60 km/h 이상 간선도로에서는 FRC 5 방지턱 차단
+VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED = 55.0 * CV.KPH_TO_MS  # FRC 4·5 비고속(55 km/h 이하) 주행에서만 허용
+VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED_LIMIT = 60.0  # 제한속도 60 km/h 이상 간선도로에서는 FRC 4·5 방지턱 차단
+# FRC 4·5 과밀 연발 차단: 300m 창(±150m) 안에 방지턱 예고가 3개 이상 몰리면 유령으로 본다.
+VEHICLE_NAVI_GV80_FRC5_BUMP_BURST_HALF_WINDOW = 150.0
+VEHICLE_NAVI_GV80_FRC5_BUMP_BURST_COUNT = 3
+VEHICLE_NAVI_GV80_BUMP_HISTORY_KEEP = 600.0  # 과밀 판정용 방지턱 목표 이력 보존 거리(m)
+# 0x4A3 TollExist 고정 40m 톨게이트: 한 번 지나간 뒤 이 거리 동안은 재무장하지 않는다.
+VEHICLE_NAVI_GV80_TOLL_EXIST_COOLDOWN = 500.0
+VEHICLE_NAVI_GV80_BUMP_FAR_OFFSET_THRESHOLD = 700.0  # 원거리 1회 송출 방지턱 거리 적분 오차 보정 기준(m)
+VEHICLE_NAVI_GV80_BUMP_FAR_OFFSET_SCALE = 0.994      # 2km 원거리 적분 지연(-0.6%, 약 -12m) 선행 보정 계수
 VEHICLE_NAVI_GV80_BUMP_RECONFIRM_DELTA = 20.0       # 단일 버스트(3프레임)와 구분하기 위한 최소 접근 재확인 거리차(m)
 VEHICLE_NAVI_GV80_RESET_TURN_STEER_DEG = 60.0       # 0x4B4 리셋 시 직전 3초 최대 |조향각| >= 60°일 때만 회전 리셋 판정
 VEHICLE_NAVI_GV80_RESET_STEER_WINDOW_FRAMES = round(3.0 / DT_CTRL)  # 3초 (100Hz 기준 300프레임)
@@ -408,8 +420,16 @@ class CarState(CarStateBase):
     self.vehicleNaviGv80MainStubBuffer = []
     self.vehicleNaviGv80TollgateTarget = None
     self.vehicleNaviGv80TollCooldownUntil = None
+    self.vehicleNaviGv80BumpHistory = []
     self.vehicleNaviGv80YawDeltaHistory = deque(maxlen=300)
     self.navi_turn = NaviTurn(self.canfd_wrapped_navi or self.canfd_ev4_navi)
+    self.fork_signals = (
+      LEGACY_FORK
+      if (CP.flags & HyundaiFlags.CANFD and CP.carFingerprint not in HKG_EXCLUDED_FINGERPRINTS and
+          self.navi_turn.segment == LEGACY_FORK.segment)
+      else None
+    )
+    self.fork_receiver = None
     self.canfd_wrapped_navi_full = self.canfd_ev4_navi
     self.hda_info_msg = CANFD_HDA_INFO_MSG if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else "HDA_INFO_4A3"
     self.navi_position_msg = CANFD_NAVI_POSITION_MSG if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else "NEW_MSG_4B4"
@@ -1201,6 +1221,13 @@ class CarState(CarStateBase):
     self.vehicleNaviCurveLowerLimit = max(5.0, float(raw_lower))
     self.vehicleNaviCurveDecelRate = max(0.01, raw_decel * 0.01)
     self.vehicleNaviCurveControlEnd = max(0.0, float(raw_ctrl_end))
+    signals = getattr(self, "fork_signals", None)
+    if signals is not None:
+      route_drive = self._read_op_bool("VNaviRouteDrive", False) or self._read_op_bool("VehicleNaviRouteDrive", False)
+      if not route_drive:
+        self.fork_receiver = None
+      elif self.fork_receiver is None:
+        self.fork_receiver = ForkReceiver(signals)
     self.vehicleNaviRampCurveControl = self._read_op_bool("VNaviRampCurveControl", True)
 
   def _read_speedcam_params(self):
@@ -1766,10 +1793,14 @@ class CarState(CarStateBase):
 
   @staticmethod
   def _vehicle_navi_stub_batch(cp, name):
-    address, size = (0x09A, 24) if name == CANFD_NAVI_STUB_MSG else (0x4BF, 8)
+    if name == LEGACY_NAVI_SEGMENT_4B5_MSG:
+      address, size, field = 0x4B5, 8, "BYTE_1"
+    else:
+      address, size = (0x09A, 24) if name == CANFD_NAVI_STUB_MSG else (0x4BF, 8)
+      field = "STUB_OFFSET"
     state = cp.message_states.get(address)
     values = cp.vl_all.get(name, {})
-    count = len(values.get("STUB_OFFSET", ()))
+    count = len(values.get(field, ()))
     # Parser timestamps and vl_all contain only accepted frames, in the same
     # order. Do not align a truncated timestamp ring with a larger value batch.
     if state is None or state.size != size or count == 0 or count > len(state.timestamps):
@@ -2003,8 +2034,11 @@ class CarState(CarStateBase):
       self.vehicleNaviGv80TollCooldownUntil = self.totalDistance + VEHICLE_NAVI_GV80_TOLL_EXIST_COOLDOWN
 
     lanes = self._gv80_current_road_lanes()
-    if lanes > 0 and getattr(ret, "vehicleNaviLaneCount", 0) == 0:
-      ret.vehicleNaviLaneCount = lanes
+    if lanes > 0:
+      if getattr(ret, "vehicleNaviMappedLaneCount", 0) == 0:
+        ret.vehicleNaviMappedLaneCount = lanes
+      if getattr(ret, "vehicleNaviLaneCount", 0) == 0:
+        ret.vehicleNaviLaneCount = lanes
     if getattr(ret, "vehicleNaviTurnInfo", -1) >= 0 or getattr(ret, "vehicleNaviTurnSource", 0) == 1:
       return
 
@@ -2140,10 +2174,10 @@ class CarState(CarStateBase):
     tbt_suppresses_blinker = tbt_pending or (tbt_has_guidance and not tbt_matches_exit)
 
     in_ramp_zone = frw_info in VEHICLE_NAVI_RAMP_FRWINFO_VALUES
-    # On the EV4 mainline a matching blinker can also be a lane change. Wait
-    # for a ramp link before using the blinker alone to admit a ramp profile.
+    # 고속도로 본선에서는 차선변경 깜빡이만으로 램프 커브 감속 프로파일이 오발동하지 않도록 램프 링크 진입을 확인한다 (EV6/AD 제외).
     on_ramp = link_class in (2, 3)
-    blinker_matches_exit = ((on_ramp or not self.canfd_ev4_navi) and not tbt_suppresses_blinker and single_blinker and
+    allow_mainline_blinker = self.CP.carFingerprint in HKG_EXCLUDED_FINGERPRINTS
+    blinker_matches_exit = ((on_ramp or allow_mainline_blinker) and not tbt_suppresses_blinker and single_blinker and
                             expected_exit_side in (1, 2) and blinker_side == expected_exit_side)
 
     # Compare odometer-relative turn points so the countdown alone cannot invalidate the hold.
@@ -2156,7 +2190,7 @@ class CarState(CarStateBase):
        (tbt_anchor is not None and tbt_anchor == self.vehicleNaviRampHoldTbtAnchor))
     )
 
-    manual_hold_left_ramp = self.canfd_ev4_navi and not on_ramp and self.vehicleNaviRampHoldTbtPosition is None
+    manual_hold_left_ramp = (not allow_mainline_blinker) and not on_ramp and self.vehicleNaviRampHoldTbtPosition is None
     if not self.vehicleNaviRampCurveControl or both_blinkers or manual_hold_left_ramp:
       self.vehicleNaviRampHoldSide = 0
       self.vehicleNaviRampHoldUntilNanos = 0
@@ -2758,7 +2792,7 @@ class CarState(CarStateBase):
     for entry in self.vehicleNaviRoadHorizon:
       if entry[0] <= self.totalDistance:
         cover = entry
-    horizon = [entry for entry in self.vehicleNaviRoadHorizon if entry[0] < start_distance - 15.0]
+    horizon = [entry for entry in self.vehicleNaviRoadHorizon if abs(entry[0] - start_distance) >= 15.0]
     if cover is not None and cover not in horizon:
       horizon.append(cover)
     horizon.append((start_distance, road_class))
@@ -2790,21 +2824,33 @@ class CarState(CarStateBase):
     return self._gv80_current_road_class() == 6
 
   def _gv80_bump_event_allowed(self, event, v_ego, on_controlled_access_road, speed_limit=0.0):
-    # 기본 허용(등급 6 또는 스쿨존) 외에, 보조간선/해안도로 등 등급 5(FRC 5)에서는
-    # 비고속·비자동차전용도로·제한속도 60 미만이며 250m 이내로 근접 재확인(reconfirmed)된
-    # 실물 방지턱만 허용한다. 단일 버스트 유령(9/9건)을 차단하고 재확인 실물(3/3건)만 통과
-    # (2026-11-26 217세그먼트 IMU 충격 실측).
+    # 기본 허용(등급 6 또는 스쿨존) 외에, 지방도/보조간선(FRC 4·5)에서는
+    # 비자동차전용도로 + 제한속도 확인(0 초과 60 미만) + 주행속도 55 km/h 이하 +
+    # 300m 내 과밀 연발이 아닐 때만 허용한다.
     if self._gv80_bump_output_allowed():
       return True
-    if on_controlled_access_road or self._gv80_current_road_class() != 5:
+    if on_controlled_access_road or self._gv80_current_road_class() not in (4, 5):
       return False
-    if speed_limit >= VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED_LIMIT:
+    if not 0.0 < speed_limit < VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED_LIMIT:
       return False
-    if not event.get("reconfirmed", False):
+    if v_ego > VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED:
       return False
-    min_offset = event.get("min_offset", event["target"] - self.totalDistance)
-    return (v_ego <= VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_SPEED and
-            min_offset <= VEHICLE_NAVI_GV80_FRC5_BUMP_MAX_MIN_OFFSET)
+    return not self._gv80_bump_burst(event)
+
+  def _gv80_bump_burst(self, event):
+    # 이 방지턱 목표점 ±150m 안에 등록된 방지턱 예고(지나간 것 포함)가 3개 이상이면 과밀 연발.
+    history = getattr(self, "vehicleNaviGv80BumpHistory", None) or []
+    target = event["target"]
+    nearby = sum(1 for past in history if abs(past - target) <= VEHICLE_NAVI_GV80_FRC5_BUMP_BURST_HALF_WINDOW)
+    return nearby >= VEHICLE_NAVI_GV80_FRC5_BUMP_BURST_COUNT
+
+  def _gv80_record_bump_target(self, target):
+    history = getattr(self, "vehicleNaviGv80BumpHistory", None)
+    if history is None:
+      history = []
+    history = [past for past in history if past >= self.totalDistance - VEHICLE_NAVI_GV80_BUMP_HISTORY_KEEP]
+    history.append(target)
+    self.vehicleNaviGv80BumpHistory = history[-32:]
 
   def _gv80_prune_bumps_on_reset(self, road_class_4b4):
     # 0x4B4 path_index == 0 리셋 시 직진·완만 주행(직전 3초 최대 |조향각| < 60°)이고
@@ -2933,7 +2979,7 @@ class CarState(CarStateBase):
 
   @staticmethod
   def _decode_vehicle_navi_segment(values):
-    raw = sum(int(values.get(f"BYTE_{i + 1}", 0)) << (i * 8) for i in range(8))
+    raw = sum(int(values.get(key, 0)) << (i * 8) for i, key in enumerate(VEHICLE_NAVI_SEGMENT_BYTES))
     return {
       "offset": raw & 0x1fff,
       "path_index": (raw >> 13) & 0x3f,
@@ -3077,8 +3123,14 @@ class CarState(CarStateBase):
     return "camera", (speed_code - 1) * 5, kind
 
   def _handle_vehicle_navi_profile(self, values, timestamp, ret, speed_limit_cam, on_controlled_access_road,
-                                   hda_fresh=False, now_ns=0):
+                                   hda_fresh=False, now_ns=0, *, from_4b8=False):
     profile = self._decode_vehicle_navi_profile(values)
+    if (from_4b8 and getattr(self, "gv80_navi", False) and profile["profile_type"] == 16 and
+        profile["value"] == 8 and 0 < profile["offset"] <= VEHICLE_NAVI_MAX_EVENT_DISTANCE and
+        profile["path_index"] in (0, self.vehicleNaviRoutePathIndex or 8) and
+        timestamp > self.vehicleNaviRouteResetTimestamp):
+      # GV80 0x4B8 kind=8(톨게이트·하이패스 예고)을 기존 vNAVI 톨게이트(turnInfo=6)에 매치.
+      self.vehicleNaviGv80TollgateTarget = self.totalDistance + float(profile["offset"])
     if (not self.canfd_wrapped_navi and profile["profile_type"] == 16 and
         timestamp > self.vehicleNaviRouteResetTimestamp and
         self._vehicle_navi_profile_on_active_path(profile)):
@@ -3193,7 +3245,11 @@ class CarState(CarStateBase):
     self.ev4DeferredBumps = waiting
 
   def _add_vehicle_navi_event(self, event_type, speed, kind, offset, *, deferred_path=None):
-    target = self.totalDistance + offset
+    adj_offset = offset
+    if (event_type == "bump" and self._is_alt_legacy_navi_arch() and
+        offset >= VEHICLE_NAVI_GV80_BUMP_FAR_OFFSET_THRESHOLD):
+      adj_offset = offset * VEHICLE_NAVI_GV80_BUMP_FAR_OFFSET_SCALE
+    target = self.totalDistance + adj_offset
     for event in self.vehicleNaviEvents:
       if event["type"] == event_type and event["speed"] == speed and event["kind"] == kind and abs(event["target"] - target) < 20:
         if deferred_path is None:
@@ -3211,6 +3267,8 @@ class CarState(CarStateBase):
       new_event["min_offset"] = offset
       if deferred_path is not None:
         new_event["deferred_path"] = deferred_path
+      if self._is_alt_legacy_navi_arch():
+        self._gv80_record_bump_target(target)
     self.vehicleNaviEvents.append(new_event)
     self.vehicleNaviEvents.sort(key=lambda event: event["target"])
     self.vehicleNaviEvents = self.vehicleNaviEvents[:VEHICLE_NAVI_MAX_EVENTS]
@@ -3304,20 +3362,32 @@ class CarState(CarStateBase):
     range_section_active = 0 < range_avg_speed <= VEHICLE_NAVI_RANGE_AVG_MAX_SPEED
 
     if self.navi_segment_4b9 is not None:
-      timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_segment_msg)
-      # Both legacy 0x4B9 and wrapped 0x099 send all-FF padding after sparse
-      # route updates. It neither invalidates the route nor renews its timeout.
-      # A first 4B9 also establishes ownership after a newer 4B5.
-      new_segment = timestamp > self.vehicleNaviSegmentTimestamp
-      if new_segment or (timestamp > 0 and not self.vehicleNaviSegment4b9Seen):
-        if all(int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) == 0xff for i in range(8)):
-          new_segment = False
-        else:
+      if self.CP.carFingerprint not in HKG_EXCLUDED_FINGERPRINTS:
+        # 설정 2번(경로 일치 방지턱 필터)에서는 같은 CAN 묶음의 FF 패딩 직전 비패딩 경로를 복구한다.
+        sample = latest_route_segment(
+          cp, self.navi_segment_msg, self.navi_segment_4b9, byte_fields=VEHICLE_NAVI_SEGMENT_BYTES,
+          after_ns=self.vehicleNaviSegmentTimestamp, recover_batch=self.vehicleNaviCanControl == 2,
+        )
+        new_segment = sample is not None
+        timestamp = sample.received_ns if sample is not None else 0
+        seg_values = sample.values if sample is not None else self.navi_segment_4b9
+        seg_recovered = sample.recovered if sample is not None else False
+        if new_segment:
           self.vehicleNaviSegment4b9Seen = True
+      else:
+        timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_segment_msg)
+        new_segment = timestamp > self.vehicleNaviSegmentTimestamp
+        seg_values = self.navi_segment_4b9
+        seg_recovered = False
+        if new_segment or (timestamp > 0 and not self.vehicleNaviSegment4b9Seen):
+          if all(int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) == 0xff for i in range(8)):
+            new_segment = False
+          else:
+            self.vehicleNaviSegment4b9Seen = True
       if new_segment:
         self.vehicleNaviSegmentTimestamp = timestamp
-        segment = self._decode_vehicle_navi_segment(self.navi_segment_4b9)
-        if self._vehicle_navi_curve_timestamp(cp, self.navi_segment_msg):
+        segment = self._decode_vehicle_navi_segment(seg_values)
+        if not seg_recovered and self._vehicle_navi_curve_timestamp(cp, self.navi_segment_msg):
           self._apply_vehicle_navi_curve_segment(segment, timestamp)
         previous_route_state = self.vehicleNaviRouteState
         previous_path_index = self.vehicleNaviRoutePathIndex
@@ -3513,6 +3583,15 @@ class CarState(CarStateBase):
     self._consume_vehicle_navi_ramp_and_stub(cp)
     tbt_pending = self._update_vehicle_navi_tbt(cp, ret, link_class)
     self._update_gv80_navi_match_output(ret, link_class, hda_fresh)
+    if (self.CP.carFingerprint not in HKG_EXCLUDED_FINGERPRINTS and
+        not alt_navi_arch and not getattr(self, "gv80_navi", False) and
+        not self.canfd_ev4_navi and
+        getattr(ret, "vehicleNaviMappedLaneCount", 0) == 0 and
+        position_recent and self.navi_position_4b4 is not None):
+      pos_offset = int(self.navi_position_4b4.get("POS_OFFSET", VEHICLE_NAVI_POSITION_INVALID_OFFSET))
+      pos_lanes = int(self.navi_position_4b4.get("MAP_LANE_COUNT", 0))
+      if pos_offset < VEHICLE_NAVI_POSITION_INVALID_OFFSET and 1 <= pos_lanes <= 6:
+        ret.vehicleNaviMappedLaneCount = pos_lanes
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns, tbt_pending=tbt_pending)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 
@@ -3546,7 +3625,8 @@ class CarState(CarStateBase):
       if values is not None:
         setattr(self, timestamp_attr, timestamp)
         self._handle_vehicle_navi_profile(values, timestamp, ret, speed_limit_cam, on_controlled_access_road,
-                                          hda_fresh=hda_fresh, now_ns=now_ns)
+                                          hda_fresh=hda_fresh, now_ns=now_ns,
+                                          from_4b8=timestamp_attr == "vehicleNaviProfile4b8Timestamp")
         if timestamp_attr == "vehicleNaviProfileTimestamp" and self.navi_profile_msg == CANFD_NAVI_PROFILE_MSG:
           slot1 = self._decode_canfd_profile_slot1(getattr(cp, "dat", {}).get(0x93, b""))
           if slot1 is not None:
@@ -3857,6 +3937,7 @@ class CarState(CarStateBase):
     now = max(cp._last_update_nanos, cp_cam._last_update_nanos)
     if self.canfd_ev4_navi:
       ret.vehicleNaviCurrentLane, ret.vehicleNaviLaneCount = ev4_lane_position(cp_cam, now)
+      ret.vehicleNaviMappedLaneCount = ev4_mainline_lane_count(cp, now)
     lamp = fresh_values(cp, "BRAKE_LIGHT_412", 0x412, 8, now, 300_000_000)
     brake_light_412 = lamp is not None and lamp["STOP_LAMP"] == 1
     ret.brakeLights = ret.brakePressed or cp.vl["TCS"]["BrakeLight"] == 1 or brake_light_412 or ret.aEgo < -0.5
@@ -3924,8 +4005,13 @@ class CarState(CarStateBase):
           print("######## BSM in CAM")
       else:
         bsm_info = self.cp_bsm.vl["BLINDSPOTS_REAR_CORNERS"]
-        ret.leftBlindspot = (bsm_info["FL_INDICATOR"] + bsm_info["INDICATOR_LEFT_TWO"] + bsm_info["INDICATOR_LEFT_FOUR"]) > 0
-        ret.rightBlindspot = (bsm_info["FR_INDICATOR"] + bsm_info["INDICATOR_RIGHT_TWO"] + bsm_info["INDICATOR_RIGHT_FOUR"]) > 0
+        left_bsm = bsm_info["FL_INDICATOR"] + bsm_info["INDICATOR_LEFT_TWO"] + bsm_info["INDICATOR_LEFT_FOUR"]
+        right_bsm = bsm_info["FR_INDICATOR"] + bsm_info["INDICATOR_RIGHT_TWO"] + bsm_info["INDICATOR_RIGHT_FOUR"]
+        if self.CP.carFingerprint in (CAR.KIA_EV4, CAR.GENESIS_GV80):
+          left_bsm += bsm_info.get("INDICATOR_LEFT_THREE", 0) + bsm_info.get("WARNING_LEFT_STAGE2", 0)
+          right_bsm += bsm_info.get("INDICATOR_RIGHT_THREE", 0) + bsm_info.get("WARNING_RIGHT_STAGE2", 0)
+        ret.leftBlindspot = left_bsm > 0
+        ret.rightBlindspot = right_bsm > 0
       front = front_bsd(self.cp_bsm_front, now)
       if front is not None:
         ret.leftBlindspot |= front[0]
@@ -3984,10 +4070,14 @@ class CarState(CarStateBase):
     # The optional 250m trigger uses OEM BSD independently of corner display data.
     if self.CP.enableBsm:
       ret.tbtRearInputsAvailable, ret.tbtRightRearBlocked = tbt_bsd_inputs(
-        self.cp_bsm, now, self.cp_bsm_front)
+        self.cp_bsm, now, self.cp_bsm_front,
+        ev4_extended=self.CP.carFingerprint in (CAR.KIA_EV4, CAR.GENESIS_GV80))
+      if ret.tbtRearInputsAvailable and self.adrv_0x161 is not None and self.CP.carFingerprint not in HKG_EXCLUDED_FINGERPRINTS:
+        ret.tbtRightRearBlocked |= bool(self.adrv_0x161.get("BCA_RIGHT", 0) > 0)
 
     speed_limit_cam = False
     corner = False
+    enable_corner_radar = self.op_params.get_int("EnableCornerRadar")
     corner_infos = [info for info in (self.adrv_0x1ea, self.ccnc_0x162) if info is not None]
     if corner_infos:
       def corner_max(signal):
@@ -4003,10 +4093,14 @@ class CarState(CarStateBase):
       ret.rightRearLongDist = self.rr_distance
       ret.leftRearLatDist = corner_max("LR_DETECT_LATERAL")
       ret.rightRearLatDist = corner_max("RR_DETECT_LATERAL")
+      if self.CP.carFingerprint == CAR.GENESIS_GV80:
+        ret.ev4RearDisplayActive = ev4_rear_display_active(cp_cam, now, self.lfahda_cluster, self.adrv_0x1ea)
+        ret.rearGapCheckRequired = bool(enable_corner_radar > 0 and self.gv80_radar is not None and
+                                        self.lfahda_cluster is not None and self.lfahda_cluster.get("HDA_CntrlModSta") == 0)
       corner = True
     if corner:
       raw_corner_radar_enabled = (
-        self.op_params.get_int("EnableCornerRadar") > 0 and
+        enable_corner_radar > 0 and
         bool(self.CP.extFlags & (HyundaiExtFlags.CORNER_RADAR_OBJECTS_235.value |
                                  HyundaiExtFlags.CORNER_RADAR_OBJECTS_180.value))
       )
@@ -4023,8 +4117,14 @@ class CarState(CarStateBase):
         ret.rightBlindspot = True
 
     if self.gv80_radar is not None and Bus.radar in can_parsers:
-      now_radar = max(can_parsers[Bus.radar]._last_update_nanos, cp._last_update_nanos)
+      now_radar = max(can_parsers[Bus.radar]._last_update_nanos, now)
       self.gv80_radar.update(can_parsers[Bus.radar], ret, now_radar)
+      if (ret.rearGapCheckRequired and ret.tbtRearInputsAvailable and self.adrv_0x1ea is not None and
+          rear_input_fresh(cp_cam, "LFAHDA_CLUSTER", 0x1E0, 16, now_radar) and
+          rear_input_fresh(cp_cam, "ADRV_0x1ea", 0x1EA, 32, now_radar)):
+        ret.ev4RearObjectClear = self.gv80_radar.clear_mask(ret, now_radar)
+      else:
+        self.gv80_radar.reset_clearance(now_radar)
 
     if self.hda_info_4a3 is not None:
       speedLimit = self.hda_info_4a3["SPEED_LIMIT"]
@@ -4210,10 +4310,17 @@ class CarState(CarStateBase):
     pt_overlay = CANFD_NAVI_TBT_DBC if ev4_navi or wrapped_navi else (
       GV80_PE_DBC if CP.carFingerprint == CAR.GENESIS_GV80_PE else None
     )
+    fork = None if (wrapped_navi or ev4_navi or CP.carFingerprint in HKG_EXCLUDED_FINGERPRINTS) else LEGACY_FORK
+    if fork is not None:
+      # GV80 PE 오버레이는 이미 0x4C1(NEW_MSG_4C1) 세그먼트를 포함하므로 덮어쓰지 않는다.
+      pt_overlay = pt_overlay or fork.overlay
+      msgs.append((fork.alternate, math.nan))
     pt_parser = register_vehicle_gps(CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CAN.ECAN, dbc_overlay=pt_overlay))
     # Validate route, turn and liveness frame sizes before they enter vl_all,
     # including malformed frames followed by a valid frame in the same batch.
     nav_addresses = (0x09A, 0x099, 0x363, 0x364) if ev4_navi or wrapped_navi else (0x4BF, 0x4B9, 0x4B4, 0x4A3)
+    if fork is not None:
+      nav_addresses += (fork.alternate,)
     if CP.carFingerprint == CAR.GENESIS_GV80 and not (ev4_navi or wrapped_navi):
       nav_addresses += (0x4B5,)
     if CP.carFingerprint == CAR.GENESIS_GV80_PE:

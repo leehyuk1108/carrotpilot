@@ -201,9 +201,7 @@ class Gv80CornerRadar:
           self.last_rx[addr] = ts
           updates[addr] = _observation(ts, parser.vl[addr], ret.vEgo)
 
-    rear_gap_blocked = self._rear_gap(parser, updates, now)
-    if hasattr(ret, "rearGapBlocked"):
-      ret.rearGapBlocked = rear_gap_blocked
+    ret.rearGapBlocked = self._rear_gap(parser, updates, now)
 
     for addr, slot in updates.items():
       if slot is None or not slot.approach_count or len(parser.vl_all[addr]["OBJECT_ID"]) != 1:
