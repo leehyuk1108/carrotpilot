@@ -784,7 +784,8 @@ def test_a_given_up_move_of_the_model_does_not_keep_what_is_asked_for_dark(tmp_p
 
 @pytest.mark.parametrize("asked", ["left", "right", "hazard"])
 @pytest.mark.parametrize("night", [False, True])
-def test_a_request_that_gave_up_is_over_when_only_the_models_move_is_left(tmp_path, asked, night):
+@pytest.mark.parametrize("comes", ["at once", "while the hand-back is still owed", "during the move"])
+def test_a_request_that_gave_up_is_over_when_only_the_models_move_is_left(tmp_path, asked, night, comes):
   """The web hazards go off and the model moves over in the same step; the next request comes before that move ends."""
   r = turn_rig(tmp_path, params=dict(ObdTurnButtons=True, ObdHazardLamp=True, ObdNightMode=night))
   for _ in range(100):
@@ -794,17 +795,26 @@ def test_a_request_that_gave_up_is_over_when_only_the_models_move_is_left(tmp_pa
   r.params.v["ObdHazardLamp"] = False
   off = oc.turn_frame((oc.NIGHT_BITS & ~oc.SIDE_BITS["left"]) if night else 0)
   r.answers[off] = "refused"
+  if comes == "while the hand-back is still owed":
+    r.answers[oc.END_CONTROL] = "refused"
+  n = len(r.sent)
   for _ in range(100):
     r.step(0.05, own_move("left"), car())
-    if r.ctl.turn_gave_up:
+    if oc.END_CONTROL in r.sent[n:]:
       break
-  assert r.ctl.turn_gave_up and not r.ctl.gave_up_own
-  r.answers.clear()
-  run_for(r, 1.0, own_move("left"), car())
-  assert r.ctl.turn_side == r.ctl.turn_ack_side == "left" and not r.ctl.turn_gave_up      # nobody's request: not the one that failed
+  assert not r.ctl.gave_up_own and r.ctl.turn_held == (comes == "while the hand-back is still owed")
+  if comes == "during the move":
+    r.answers.clear()
+    run_for(r, 1.0, own_move("left"), car())
+    assert r.ctl.turn_side == r.ctl.turn_ack_side == "left" and not r.ctl.turn_gave_up    # nobody's request: not the one that failed
   if asked == "hazard":
     r.params.v["ObdHazardLamp"] = True
-  run_for(r, 1.5, own_move("left", **({} if asked == "hazard" else {"hold": asked})), car())
+  n = len(r.sent)
+  if r.ctl.turn_held and comes != "during the move":
+    run_for(r, 0.2, own_move("left", **({} if asked == "hazard" else {"hold": asked})), car())
+    assert ae(r, n) == [] and r.ctl.turn_side is None   # nothing lights before it is handed back
+  r.answers.clear()
+  run_for(r, 3.0, own_move("left", **({} if asked == "hazard" else {"hold": asked})), car())
   assert r.ctl.turn_side == r.ctl.turn_ack_side == asked
 
 
@@ -843,6 +853,9 @@ def test_a_side_nobody_wants_any_more_is_not_told_on_over_a_lost_link(tmp_path, 
   md = own_move("none") if then == "none" else own_move("none", hold="right")
   run_for(r, 3.0, md, car())
   assert seen() == (None, False, False, False, True)   # what may still be lit is handed back once the link is there
+  run_for(r, 1.0, own_move("left"), car())
+  assert seen() == (None, False, False, False, True) and r.ctl.turn_ack_side is None      # another move: not lit yet
+  run_for(r, 0.1, own_move("none"), car())
   r.raise_always.clear()
   r.fail_connect.clear()
   run_for(r, 5.0, own_move("none"), car())
