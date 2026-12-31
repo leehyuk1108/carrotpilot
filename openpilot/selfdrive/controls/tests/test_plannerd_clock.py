@@ -187,6 +187,6 @@ def test_planner_alone_gets_the_lead_kept_through_a_dropout(mocker, changes, all
   assert all(call.args[0]['radarState'] is kept for call in planner.update.call_args_list)
   for call, (now, _) in zip(hold.update.call_args_list, calls, strict=True):
     model_lead = None if 'modelV2' in changes.get('invalid', ()) else 'lead now'
-    assert call.kwargs == {'allowed': allowed, 'valid': valid, 'v_ego': 0.05, 'model_lead': model_lead, 'now': now}
+    assert call.kwargs == {'allowed': allowed, 'valid': valid, 'v_ego': 0.05, 'model_lead': model_lead, 'now': now, 'engaged': True}
   # The plan says what it was made from; whoever reads radarState itself (LongControl, screens, alerts) gets the radar's.
   assert planner.publish.call_args.args[0]['radarState'] is kept
