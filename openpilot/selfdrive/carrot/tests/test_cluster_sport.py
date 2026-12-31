@@ -169,13 +169,13 @@ def test_a_change_up_is_one_run_without_knowing_the_pedal(hz):
 
 @pytest.mark.parametrize("hz", (5, 20, 100))
 def test_a_reading_without_the_depth_is_no_foot_off_the_pedal(hz):
-  """Found in review: held down past openpilot's end it was a new press, and between the two pedals it was no longer armed."""
+  """Found in review: held down past a gap in the data it was a new press, and between the two pedals it was no longer armed."""
   for lost in (2, 3):
     timer = SP.LaunchTimer()
     for i in range(5 * hz):
       t, n = i / hz, i - 2 * hz
       gas = 0.0 if t < 1.0 else None if n == lost else 0.97
-      timer.update(HudLaunchInput(t, 20.0, False, t >= 1.0, False, gas, engaged=t < 2.0), "D", t)
+      timer.update(HudLaunchInput(t, 20.0, False, t >= 1.0, False, gas) if not 1.0 <= t < 2.0 else None, "D", t)
       assert timer.phase == SP.OFF, t
   timer = SP.LaunchTimer()
   for i in range(6 * hz):
@@ -1181,17 +1181,27 @@ def test_engaging_openpilot_brings_the_driving_layout_back_at_once(end, phase):
   assert show.to(end + 0.5, **moves, lfa_active=True).progress == 1.0, "steering alone is not engaged"
   view = show.to(end + 0.5 + SP.SPORT_S + 0.1, **moves, engaged=True)
   assert view.progress == 0.0 and show.anim.timer.phase == SP.OFF
-  assert show.to(end + 3.0, **moves).progress == 0.0, "and it does not come back with the accelerator still down"
+  assert show.to(end + 2.0, **moves, engaged=True).progress == 0.0, "nor while it drives"
 
 
 def test_on_the_move_openpilot_goes_before_it():
   show = Show()
   show.to(3.0, speed=20.0, gas=0.1, engaged=True)
   assert show.to(6.0, speed=22.0, gas=1.0, engaged=True).progress == 0.0, "stepping on it while openpilot drives"
-  assert show.to(8.0, speed=24.0, gas=1.0).progress == 0.0, "nor when it lets go meanwhile"
+  assert show.to(8.0, speed=24.0, gas=1.0).progress == 1.0, "but when it lets go with the foot still down (user, 2026-12-31)"
   show.to(9.0, speed=24.0, gas=0.1)
   assert show.to(10.0, speed=25.0, gas=1.0).progress == 1.0
   assert show.to(10.5, speed=26.0, gas=1.0, engaged=True).progress == 0.0
+
+
+def test_the_pedal_half_down_as_openpilot_ends_and_then_floored():
+  """2026-12-31 21:02: 40 % while engaged and as it ended, the floor a second later. Half of it alone brings nothing up."""
+  show = Show()
+  show.to(3.0, speed=26.0, gas=0.4, engaged=True)
+  assert show.to(4.0, speed=26.5, gas=0.4).progress == 0.0
+  assert show.to(4.8, speed=28.0, gas=1.0).progress == 1.0
+  show.to(8.0, speed=34.0, gas=1.0)
+  assert show.to(9.5, speed=34.0, gas=0.1).phase == SP.DONE
 
 
 def test_it_does_not_come_up_while_openpilot_drives():

@@ -11,7 +11,7 @@ minute after a run (user) the driving layout is back, and a new hard press in it
 openpilot brings it back at once, as do P, R and N, and a critical alert covers this screen with it.
 
 Flooring the accelerator on the move brings it up too (user, 2026-12-30), for the speed, the g and the engine: there is no
-goal then, the time runs from that press until the foot eases off, and stays with the speeds it went from and to. What it
+goal then, the time runs from that press, or from the end of openpilot's driving with the foot down, until the foot eases off, and stays with the speeds it went from and to. What it
 took from 60 to 100 and from 80 to 120 on the way is told by itself.
 
 Each time is held against the car's best over the same span, which the machine that draws keeps in a file (Bests). While
@@ -321,7 +321,8 @@ class LaunchTimer:
     self._eased: tuple[float, float] | None = None        # when that was, and the speed
     self._pressed: Press | None = None    # far down, and perhaps not for ROLL_HOLD_S yet
     self._off = False                     # the foot is off it, or nearly
-    self._fresh = False                   # and was since the last such press, or since the data came
+    self._fresh = False                   # and was since the last such press, or since the data came; or openpilot drove until now
+    self._drove = False                   # openpilot did, as of the last reading
     self._pulls: deque[tuple[float, float, float]] = deque()    # the speeds over the last PULL_S, and the cluster's
     self._recent: deque[HudLaunchInput] = deque()   # the good readings since before a press now being made sure of
     self._from: HudLaunchInput | None = None        # the last good one before this one, which is good too; else None
@@ -360,7 +361,7 @@ class LaunchTimer:
   def _clear(self) -> None:
     self.phase = OFF
     self._both = self._start = self._prev = self._eased = self._pressed = None
-    self._off = self._fresh = self._deep = False
+    self._off = self._fresh = self._deep = self._drove = False
     self._stood = self._doubt = -1e9   # by a clock that may have changed
     self._pulls.clear()
     self._recent.clear()
@@ -379,6 +380,7 @@ class LaunchTimer:
       self._car = reading.car
     if gear in ("P", "R", "N") or (reading is not None and reading.engaged):
       self._clear()
+      self._drove = reading is not None and reading.engaged
       return
     prev = self._prev
     if prev is not None and reading is not None and reading.car != prev.car:
@@ -398,6 +400,9 @@ class LaunchTimer:
         self._step(prev, reading, gear, now)
       else:                         # the first one may already say that the foot is off it
         self._off = self._fresh = not reading.gas_on or (reading.gas is not None and reading.gas < ROLL_EASE_GAS)
+        # Drivers step on it first and disengage with the foot down (user, 2026-12-31, twice): far down after that it counts
+        self._fresh = self._fresh or self._drove
+        self._drove = False
       self._prev = reading
     if self.phase in (DONE, STOPPED) and now >= self._until:
       self.phase = OFF
