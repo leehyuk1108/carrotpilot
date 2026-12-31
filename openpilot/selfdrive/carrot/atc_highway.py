@@ -37,7 +37,7 @@ SEEN_S = .5            # a lane count for that long the same
 SOLID_S = 2.
 DASHED_S = 1.
 GAP_S = .6             # a line may be not known for that long
-MERGE_M = 1600.        # after the entrance or junction (1.2 km on 2026-12-31)
+MERGE_M = 2500.        # after the entrance or junction (1.2 and 1.7 km on 2026-12-31)
 MERGE_WIDE_M = 9.      # the radar's left edge of the road there (12.7 m on 2026-12-31, up to 7.3 m on the ramp): more than one oncoming lane, the
                        # line between which and ours may look white at night
 MERGE_WIDE_S = 2.      # it may not be told for that long
@@ -217,22 +217,30 @@ class HighwayAtc:
     self.dashed_right = 0.         # m since it has had a dashed line
     self.pocket = False            # from there the car went into one that opened
     self.last_turn = self.last_go = None
+    self.sign = False              # a point of the lane guidance lies behind us
+    self.lost_at = None            # since then there is no lane guidance
     self.changing = STAY
     self.over = False              # it is over the line
     self.lane, self.lines, self.guide, self.number, self.edge, self.beside, self.stock = \
       _Since(), (_Line(), _Line()), _Guide(), _Number(), _Since(), (_Beside(), _Beside()), (_Line(), _Line())
-    self.double, self.double_at, self.wide_at, self.tight, self.single = _Beside(), -1e9, -1e9, 0., _Since()
+    self.double, self.double_at, self.wide_at, self.tight_at, self.tight, self.single, self.close = _Beside(), -1e9, -1e9, -1e9, 0., _Since(), _Since()
 
   def _passed(self, info, distance, v_ego):
     """A fork or turn of the route lies behind us now."""
     last, self.last_turn = self.last_turn, (info, distance) if info in MANEUVERS and distance > 0 else None
     return last is not None and last[1] < max(60., 3. * v_ego) and (self.last_turn is None or info != last[0] or distance > last[1] + 100.)
 
-  def _parted(self, go, v_ego):
+  def _parted(self, go, v_ego, now):
     """So does a point where only some of the lanes led on: not every exit has a turn_info. Signs before one and the same exit do not count."""
+    self.sign = False
+    if go is None and self.last_go is not None:   # (for a moment there may be none between two signs)
+      self.lost_at = now if self.lost_at is None else self.lost_at
+      if now - self.lost_at < GAP_S:
+        return False
+    self.lost_at = None
     last, self.last_go = self.last_go, go
-    return last is not None and last.distance < max(60., 3. * v_ego) and (go is None or go.distance > last.distance + 100.) and \
-      (go is None or (go.count, go.lanes) != (last.count, last.lanes))
+    self.sign = last is not None and last.distance < max(60., 3. * v_ego) and (go is None or go.distance > last.distance + 100.)
+    return self.sign and (go is None or (go.count, go.lanes) != (last.count, last.lanes))
 
   def update(self, now, v_ego, highway, turn_info, turn_distance, navi, estimate_left, view, lines, changing, edge=None, stock=None, left_edge=None):
     """20 Hz. turn_info: xTurnInfo; navi: the lane guidance (lane_index.NaviLaneState); estimate_left: laneEstimate's lane from the
@@ -250,9 +258,13 @@ class HighwayAtc:
       return self._say(STAY, '')
     self.since_join += v_ego * step
     go = goable(navi)
-    if self._passed(turn_info, turn_distance, v_ego) | self._parted(go, v_ego):
+    if self._passed(turn_info, turn_distance, v_ego) | self._parted(go, v_ego, now):
       self.since_join, self.ramp, self.merged, self.slow, self.outer, self.pocket, self.last = 0., False, False, False, False, False, False
       self.tight = 0.
+      self.number.forget()
+    elif self.sign:   # the next sign says the same, but lanes may have opened to the right: on 2026-12-31 the fourth of five was the third there
+      # (what is known of the edge of the road stays: from the outermost lane only where there is a lane beside after all)
+      self.pocket = False
       self.number.forget()
     if self.since_join < RAMP_M and v_ego < MERGE_KPH[1] / 3.6:
       self.slow = True
@@ -276,6 +288,8 @@ class HighwayAtc:
     if left_edge is not None:
       self.wide_at = now if left_edge >= MERGE_WIDE_M else -1e9
       self.tight += step if left_edge < MERGE_WIDE_M else 0.
+      self.tight_at = now if left_edge < MERGE_WIDE_M else self.tight_at
+    on_ramp = self.close(left_edge is not None and left_edge < MERGE_WIDE_M, now) >= MERGE_WIDE_S and self.close.value
     double = view is not None and view.double[0]
     if double:
       self.double_at = now
@@ -299,7 +313,8 @@ class HighwayAtc:
     changing, over = (changing > 0) - (changing < 0), abs(changing) > 1
     if changing != self.changing:   # it begins, or is over: which lane that was is told by the one the car left
       if changing == LEFT:
-        self.outer, self.pocket, self.merged, self.last = False, False, True, False
+        self.outer, self.pocket, self.last = False, False, False
+        self.merged |= self.side == LEFT or not on_ramp     # (else the driver's, from one lane of the ramp to another)
       elif changing == RIGHT:
         self.pocket, self.tight = self.outer, 0.
       if self.changing:
@@ -323,7 +338,9 @@ class HighwayAtc:
     # (the Jetson may take the line on the right for another one beside a double one: there either camera will do)
     joins = joins and (outer or not index and cam_right == 1)
     first |= view is not None and 0 < view.index < view.count          # the count of this very moment: a lane of the motorway
-    merge = self._merge(v_ego, turn_info, turn_distance, joins or outer and (by_cam or left == 0 and left_s >= DASHED_S), first or index == 1)
+    # (with the edge of the road that near a dashed line is one between two lanes of the ramp)
+    dashed = outer and (by_cam or left == 0 and left_s >= DASHED_S) and now - self.tight_at > MERGE_WIDE_S
+    merge = self._merge(v_ego, turn_info, turn_distance, joins or dashed, first or index == 1)
     self._say(*(merge or (STAY, '')))
     self.merging = self.side == LEFT and (joins or by_cam)
     return self.side

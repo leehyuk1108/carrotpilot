@@ -138,7 +138,8 @@ def test_stale_or_invalid_clears_notice(scene, service):
   ("carState.vEgo", float("nan")), ("carState.vCruise", 255.), ("carState.canValid", False),
   ("carControl.latActive", False), ("carControl.longActive", False), ("driverMonitoringState.visionPolicyState.isDistracted", True),
   ("carrotMan.desiredSpeed", 80), ("carrotMan.xDistToTurn", 500), ("carrotMan.xSpdDist", 600), ("longitudinalPlan.cruiseTarget", 90.),
-  ("longitudinalPlan.signalDetectionSuspended", False), ("longitudinalPlan.longitudinalPlanSource", "cruise"),
+  ("longitudinalPlan.signalDetectionSuspended", False), ("longitudinalPlan.longitudinalPlanSource", "e2e"),
+  ("longitudinalPlan.longitudinalPlanSource", "lead1"), ("longitudinalPlan.hasLead", False),
   ("modelV2.meta.laneChangeBsmAbort", "left"), ("modelV2.meta.laneChangeObstacleLeft", True),
   ("radarState.leadOne.radar", False), ("radarState.radarErrors.radarFault", True), ("radarState.leadOne.vLead", 30.),
 ])
@@ -151,6 +152,38 @@ def test_cancel_on_fault_override_or_ineligible_road(scene, path, value):
     item = getattr(item, field)
   setattr(item, leaf, value)
   scene.silent(3)
+
+
+def test_a_steady_lead_counts_whichever_of_the_two_the_plan_names(scene):
+  """2026-12-31 20:32: 90 km/h behind one, the plan its own for 19 % of the time and never for FOLLOW_S."""
+  for i in range(40):
+    scene.plan.longitudinalPlanSource = "lead0" if i % 10 < 2 else "cruise"
+    scene.silent(1)
+  scene.plan.longitudinalPlanSource = "cruise"
+  assert scene.sample() == "left"
+
+
+def test_not_before_an_exit_that_only_the_lane_guidance_tells(scene):
+  nav, sign = scene["carrotMan"], scene["carrotMan"].laneEstimate.navi
+  nav.nTBTTurnType, sign.visible, sign.distanceM = 18, True, 610.
+  scene.silent(60)
+  sign.visible, scene.meta.navInputCommand, scene.meta.navInputDistance = False, 23, 800.
+  scene.silent(60)
+  scene.meta.navInputDistance, nav.atcType = 1800., "highway right"
+  scene.silent(60)
+  nav.atcType = "none"
+  scene.silent(40)
+  assert scene.sample() == "left"
+
+
+@pytest.mark.parametrize("lead,accel", [(25.5, 0.), (24., .8)])
+def test_on_the_way_to_the_set_speed_the_lead_does_not_hold_us(scene, lead, accel):
+  scene.radar.leadOne.vLead, scene.cs.aEgo = lead, accel
+  scene.plan.longitudinalPlanSource = "cruise"
+  scene.silent(60)
+  scene.plan.longitudinalPlanSource = "lead0"
+  scene.silent(40)
+  assert scene.sample() == "left"
 
 
 def test_all_left_objects_and_stable_lead(scene):

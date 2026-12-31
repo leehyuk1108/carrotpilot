@@ -193,7 +193,7 @@ def test_does_not_merge_without_a_reason():
   d.lines, d.view = (DASHED, SOLID), RoadView(1, 2)
   assert d.go(300.) == STAY
   d = entrance()
-  d.go(1600.)
+  d.go(2500.)
   d.lines = DASHED, SOLID           # too far from it
   assert d.go(300.) == STAY
   d = entrance()
@@ -504,7 +504,7 @@ def test_does_not_merge_long_after_the_junction():
   d.lines, d.view, d.stock = (-1, -1), RoadView(), (SOLID, SOLID)
   d.go(200.)
   d.v = 90. / 3.6
-  d.go(1500.)
+  d.go(2400.)
   d.stock = (DASHED, SOLID)
   assert d.go(100.) == STAY
 
@@ -608,3 +608,81 @@ def test_type_for_the_message():
   assert atc.type == MERGING == "highway left merging"
   atc._say(STAY, "")
   assert atc.type == "none"
+
+
+def test_the_next_sign_with_the_same_lanes_asks_again():
+  """2026-12-31 20:28: lanes 4 and 5 of 5 at one point, and again 610 m on. The car was in the fourth, which was the third of the five there."""
+  d = settled(count=5, lanes=(4, 5))
+  d.edge, d.stock, d.lines, d.view = 5.5, (DASHED, DASHED), (-1, -1), RoadView()
+  d.at(200.)
+  d.atc.number.value, d.atc.number.driven = 4, 0.
+  assert d.at(100.) == STAY and d.atc.why == 'lane leads on'
+  d.at(5.)
+  d.ahead = 610.
+  assert d.go(20.) == RIGHT
+  assert d.atc.since_join > 1500.                                  # no junction, all the same
+
+
+def test_the_outermost_lane_stays_that_at_the_next_sign():
+  d = settled(count=5, lanes=(4, 5))
+  d.edge, d.stock, d.lines, d.view = 3., (DASHED, SOLID), (DASHED, SOLID), RoadView(5, 5)
+  assert d.at(5.) == STAY
+  d.ahead = 610.
+  d.view = RoadView()
+  assert {d.go(5.) for _ in range(30)} == {STAY}
+
+
+def test_from_one_lane_of_the_ramp_to_another_is_no_merging():
+  d = entrance()
+  d.lines, d.view, d.stock, d.left_edge = (-1, -1), RoadView(), (SOLID, SOLID), 7.2
+  d.go(200.)
+  d.stock = (DASHED, SOLID)
+  assert d.go(300.) == STAY                                        # a ramp of two lanes: no need to
+  d.change(LEFT)                                                   # the driver does
+  d.stock = (SOLID, SOLID)
+  d.v = 90. / 3.6
+  d.go(900.)
+  d.stock, d.left_edge = (DASHED, SOLID), 10.6
+  assert d.go(100.) == LEFT                                        # and there is the motorway, 1.6 km on
+  d.change(LEFT)
+  assert d.go(300.) == STAY
+
+
+def test_the_outermost_lane_is_not_forgotten_at_the_next_sign():
+  """Nothing seen of the lines there and the edge of the road not known: no lane to the right until one is seen"""
+  for lanes in ((4, 5), (5,)):
+    d = settled(count=5, lanes=lanes)
+    d.edge, d.stock, d.lines, d.view = 3., (DASHED, SOLID), (DASHED, SOLID), RoadView(5, 5)
+    d.at(5.)
+    d.ahead = 610.
+    d.edge, d.stock, d.lines, d.view = None, (DASHED, UNKNOWN), (DASHED, UNKNOWN), RoadView()
+    assert {d.go(5.) for _ in range(80)} == {STAY}, lanes
+
+
+def test_a_wrong_echo_as_the_merging_begins_does_not_ask_for_a_second_one():
+  d = entrance()
+  d.lines, d.view, d.stock, d.left_edge = (-1, -1), RoadView(), (SOLID, SOLID), 7.2
+  d.go(200.)
+  d.v = 90. / 3.6
+  d.stock, d.left_edge = (DASHED, SOLID), 10.6
+  assert d.go(100.) == LEFT
+  d.left_edge = 5.
+  d.go(2.)
+  d.change(LEFT)
+  d.left_edge = 10.6
+  assert d.atc.merged and {d.go(5.) for _ in range(100)} == {STAY}
+
+
+def test_a_moment_without_guidance_between_two_signs_is_no_junction():
+  d = settled(count=5, lanes=(4, 5))
+  d.edge, d.stock, d.lines, d.view = 3., (DASHED, SOLID), (DASHED, SOLID), RoadView(5, 5)
+  d.at(5.)
+  lanes, d.lanes = d.lanes, None
+  d.go(10.)                                                        # .4 s
+  d.lanes, d.ahead = lanes, 610.
+  d.go(10.)
+  assert d.atc.last and d.atc.outer and d.atc.since_join > 1500.
+  d.at(5.)
+  d.lanes, d.view = None, RoadView()
+  d.go(40.)
+  assert not d.atc.last and d.atc.since_join < 60.                 # and here it was the exit
