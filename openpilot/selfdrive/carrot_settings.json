@@ -521,7 +521,15 @@
                 "VehicleNaviDecelCancelMobileZone",
                 "VehicleNaviDecelCancelBump",
                 "VehicleNaviDecelCancelUnknown",
-                "VehicleNaviDecelCancelEarlyWarning"
+                "VehicleNaviDecelCancelEarlyWarning",
+                "VNaviRouteDrive",
+                "VNaviAllowWithoutLong",
+                "VNaviJunctionAssist",
+                "VNaviCurveControl",
+                "VNaviCurveMppControl",
+                "VNaviRampCurveControl",
+                "VNaviCurveSpeedFactor",
+                "VNaviCurveCtrlEnd"
               ]
             }
           ]
@@ -1078,6 +1086,8 @@
               "zh": "语言·音量",
               "params": [
                 "SoundLanguageSetting",
+                "SoundTtsPack",
+                "SoundChimePack",
                 "SoundVolumeAdjust",
                 "SoundVolumeAdjustEngage"
               ]
@@ -2566,7 +2576,21 @@
       "cgroup": "转向",
       "ctitle": "低速出弯方向盘回正过冲抑制（开，GM）",
       "cdescr": "在 40km/h 以下结束路口转弯、方向盘回正时，减少方向盘越过中位向反方向大幅多转的现象（2026-12-21，所有 GM 车型）。Traverse 把转向扭矩变化上限调到 20/25 后打方向更有力，但回正时扭矩也上得快，方向盘以每秒 250~490° 转回，反向扭矩晚 0.2~0.8 秒，最多越过 40~80°（12/17~20 放手出弯 49 次中 9 次）。开启后，只在方向盘朝中位方向或越过目标角、转速超过每秒 100° 时，按超出的转速（每 1°/s 扭矩 0.15%）反向拉住。在中位和目标角附近 10° 内逐渐增减，不会突变。向目标角打方向（目标角仍在前方）、慢速转动、驾驶员握着方向盘（松手后 0.3 秒内逐渐恢复）、以及直接接反方向下一个弯（目标角越过中位 20° 以上）时两种设置相同，入弯力度不变。30km/h 以下全部使用，30~40km/h 逐渐减弱，40km/h 起不使用（Bolt EUV/EV 另有下述的较快弯道处理）。日志回放中 Traverse 的 8 次大幅过冲平均从 51° 减到 40°（减小但未消失），但出弯时方向盘回正稍晚（平均约 1°）。其他 GM 车型：Malibu 日志（40km/h 以下 51 分钟）中方向盘快速回正时每次都停在目标角，没有这种过冲，回放中开关结果也几乎相同（10/15 和 20/25 都是）。Bolt EUV（2026-12-28）仅靠这一点不够（17~19km/h 路口转弯 111° 后反向越过中位 57°），因此在 30km/h 以下会再减去一些扭矩（车型代码相同的 Bolt EV 也包括在内）：转弯请求减小超过 10% 并继续减小时，提前减小保持扭矩（保留 30%）；方向盘快速回正（每秒 60~120° 起）时，从到达目标角前 0.4 秒起逐渐减小推动它的扭矩，前 0.1 秒时最多减到 0。模型路径继续转弯或接反方向下一个弯时少减或不减。握住方向盘后 0.1 秒内恢复原来的扭矩。只减小扭矩，不会反向推。该日志的回放中首次越过中位的角度平均从 45° 减到 36°（减小但未消失）。尚未实车验证。 Bolt EUV（2026-12-31，包括 Bolt EV）在 45km/h 以上的弯道另有一项处理（35km/h 起逐渐加入，90km/h 起减弱，110km/h 起不使用）。此车方向盘较涩：有记录显示，弯道变缓、转向请求减小时，方向盘一直停在原来的角度，直到扭矩降到接近 0 才松开，车辆越过了内侧车道线（55~60km/h 左转匝道，约 50cm，7 秒）。方向盘停在超过请求的角度时，会更快地减小保持扭矩，不够时再以最多 40% 的最大扭矩反向推动方向盘。方向盘明显转动（每秒 6°，高速时更小）后不再增加，转速达到其两倍或驾驶员向弯内握住方向盘（约 0.45 Nm 起）时 0.2 秒内取消（高速下方向盘缓慢回正时最长约 0.4 秒）。直道上不使用。回放中该弯道车身压到内侧车道线的时间从 6.4 秒减到 2.3 秒（减少但未消失）。这一项同样尚未实车验证。行驶中更改时约 1 秒内开始切换，并在 1 秒内逐渐过渡。",
-      "hidden_brands": ["body", "chrysler", "ford", "honda", "hyundai", "mazda", "nissan", "psa", "rivian", "subaru", "tesla", "toyota", "volkswagen"],
+      "hidden_brands": [
+        "body",
+        "chrysler",
+        "ford",
+        "honda",
+        "hyundai",
+        "mazda",
+        "nissan",
+        "psa",
+        "rivian",
+        "subaru",
+        "tesla",
+        "toyota",
+        "volkswagen"
+      ],
       "min": 0,
       "max": 1,
       "default": 1,
@@ -10683,6 +10707,318 @@
       "unit": 1,
       "control": "toggle",
       "display_unit": "raw"
+    },
+    {
+      "group": "시작",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "name": "SoundTtsPack",
+      "title": "TTS 음성 선택",
+      "etitle": "TTS Voice Pack",
+      "ctitle": "TTS 语音选择",
+      "descr": "한국어 안내 음성(TTS)을 고릅니다. 기본은 순정 당근 음성이고, 클로바·제미나이 TTS를 고르면 약 1초 안에 즉시 바뀝니다.",
+      "edescr": "Selects the Korean TTS voice pack. Default keeps the original voice; Clova or Gemini TTS applies within ~1 second.",
+      "cdescr": "选择韩语 TTS 语音包。默认保持原语音，选择 Clova 或 Gemini TTS 约 1 秒内生效。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "기본 음성",
+          "클로바 TTS",
+          "제미나이 TTS"
+        ],
+        "en": [
+          "Default",
+          "Clova TTS",
+          "Gemini TTS"
+        ],
+        "zh": [
+          "默认语音",
+          "Clova TTS",
+          "Gemini TTS"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "name": "SoundChimePack",
+      "title": "알림음 선택",
+      "etitle": "Chime Sound Pack",
+      "ctitle": "提示音选择",
+      "descr": "인게이지·해제·알림 효과음을 고릅니다. 운전자 주의·충돌 긴급 경고음은 안전을 위해 순정 음원을 유지합니다. 약 1초 안에 바뀝니다.",
+      "edescr": "Selects the engage/disengage/prompt chime pack. Critical safety warnings keep the stock sounds. Applies within ~1 second.",
+      "cdescr": "选择启用/解除/提示音效包。紧急安全警告保持原厂音效。约 1 秒内生效。",
+      "min": 0,
+      "max": 5,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "기본 알림음",
+          "알림음 v1",
+          "알림음 v2",
+          "테슬라",
+          "캐딜락",
+          "애플"
+        ],
+        "en": [
+          "Default",
+          "Chime v1",
+          "Chime v2",
+          "Tesla",
+          "Cadillac",
+          "Apple"
+        ],
+        "zh": [
+          "默认提示音",
+          "提示音 v1",
+          "提示音 v2",
+          "特斯拉",
+          "凯迪拉克",
+          "苹果"
+        ]
+      }
+    },
+    {
+      "group": "감속제어",
+      "egroup": "SPEED",
+      "cgroup": "速度控制",
+      "name": "VNaviRouteDrive",
+      "title": "vNAVI 순정 내비 경로주행 (TBT)",
+      "etitle": "vNAVI Stock Navigation Route Drive (TBT)",
+      "ctitle": "vNAVI 原车导航路径行驶 (TBT)",
+      "descr": "외부 폰·Navdy 내비가 연결돼 있지 않을 때 차량 순정 내비가 CAN으로 보내는 길안내(TBT 회전·고속도로 분기·톨게이트, 구형 GV80 0x4B5 및 페리 GV80·K8·ccNC 0x2A3 포함)를 ATC 회전·차로변경과 화면 안내에 연결합니다.",
+      "edescr": "Uses stock navigation CAN turn-by-turn and highway fork guidance for ATC and display when external navigation is inactive.",
+      "cdescr": "未连接外部导航时，将原车导航通过 CAN 发送的 TBT 转向与高速分岔引导用于 ATC 与画面提示。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "감속제어",
+      "egroup": "SPEED",
+      "cgroup": "速度控制",
+      "name": "VNaviAllowWithoutLong",
+      "title": "vNAVI 롱컨 없이 자동 차로변경·깜빡이 허용",
+      "etitle": "Allow vNAVI Auto Maneuvers Without OP Long",
+      "ctitle": "无 OP 纵向时允许 vNAVI 自动变道与转向灯",
+      "descr": "순정 SCC 주행 중(오픈파일럿 롱컨 비활성 상태)에도 순정 내비 TBT 기반 ATC 차로변경·자동 방향지시등을 허용합니다.",
+      "edescr": "Allows stock-navigation TBT automatic lane changes and turn signals even when openpilot longitudinal control is inactive.",
+      "cdescr": "即使未启用 openpilot 纵向控制（使用原厂 SCC），也允许基于原车导航 TBT 的自动变道与转向灯。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "감속제어",
+      "egroup": "SPEED",
+      "cgroup": "速度控制",
+      "name": "VNaviJunctionAssist",
+      "title": "vNAVI 고속 분기·감속차로 주행 보조",
+      "etitle": "vNAVI Highway Diverge/Junction Assist",
+      "ctitle": "vNAVI 高速分岔与减速车道辅助",
+      "descr": "외부 내비가 없을 때 순정 내비 CAN 분기점·진출 감속차로 예고에 맞춰 ATC 속도 제어 시 안전하게 사전 감속을 보조합니다.",
+      "edescr": "Provides smooth approach deceleration for stock-navigation highway exit diverges when external navigation is inactive.",
+      "cdescr": "未连接外部导航时，根据原车导航高速出口分岔预告辅助提前平顺减速。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "감속제어",
+      "egroup": "SPEED",
+      "cgroup": "速度控制",
+      "name": "VNaviCurveControl",
+      "title": "vNAVI 순정 내비 커브 감속 (OSM 분리)",
+      "etitle": "vNAVI Stock Curve Speed Control (OSM Isolated)",
+      "ctitle": "vNAVI 原车导航弯道减速（与 OSM 分离）",
+      "descr": "순정 내비가 CAN으로 보내는 전방 곡률(0x094/0x4BA/0x4B7/0x098/0x4B0)로 커브 감속을 수행하며 OSM 지도 커브 감속과 겹치지 않게 분리합니다.\n사용 안 함: 기존 OSM·비전 커브 감속을 그대로 씁니다.\nvNAVI 우선(겹침 방지): vNAVI 커브가 잡히는 구간에서는 OSM 커브 감속을 자동 차단해 이중 감속을 막고, vNAVI 곡률이 없는 도로에서만 OSM을 씁니다.\nvNAVI 단독(OSM 끔): OSM 경로 커브 감속을 완전히 끄고 vNAVI 커브와 비전 커브만 사용합니다.",
+      "edescr": "Uses stock navigation CAN curvature for curve speed control without overlapping OSM curve deceleration.\nOff: keeps stock OSM/vision behavior.\nvNAVI Priority: suppresses OSM curve decel whenever vNAVI curve is active.\nvNAVI Only: disables OSM route curve decel completely.",
+      "cdescr": "使用原车导航 CAN 曲率进行弯道减速，并与 OSM 弯道减速隔离不重叠。\n关闭：保持原有 OSM/视觉弯道减速。\nvNAVI 优先：vNAVI 弯道生效时自动屏蔽 OSM 弯道减速。\n仅 vNAVI：完全关闭 OSM 路径弯道减速。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "사용 안 함 (OSM 유지)",
+          "vNAVI 우선 (OSM 겹침 방지)",
+          "vNAVI 단독 (OSM 커브 끔)"
+        ],
+        "en": [
+          "Off (Keep OSM)",
+          "vNAVI Priority (No OSM Overlap)",
+          "vNAVI Only (Disable OSM Curve)"
+        ],
+        "zh": [
+          "关闭（保持 OSM）",
+          "vNAVI 优先（防 OSM 重叠）",
+          "仅 vNAVI（关闭 OSM 弯道）"
+        ]
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "감속제어",
+      "egroup": "SPEED",
+      "cgroup": "速度控制",
+      "name": "VNaviCurveMppControl",
+      "title": "vNAVI 목적지 미설정(MPP) 예상경로 커브 감속",
+      "etitle": "vNAVI Free-Driving (MPP) Curve Decel",
+      "ctitle": "vNAVI 无目的地预测路径 (MPP) 弯道减速",
+      "descr": "순정 내비에 목적지를 찍지 않은 자유 주행(MPP) 중에도 고속도로·전용도로 전방 곡률 데이터를 커브 감속에 사용합니다.",
+      "edescr": "Applies vNAVI curve deceleration using Most Probable Path curvature even when no destination is set.",
+      "cdescr": "原车导航未设置目的地自由行驶（MPP）时，也使用前方曲率数据进行弯道减速。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "감속제어",
+      "egroup": "SPEED",
+      "cgroup": "速度控制",
+      "name": "VNaviRampCurveControl",
+      "title": "vNAVI 진출입 램프 사전 커브 감속",
+      "etitle": "vNAVI Exit/Entry Ramp Pre-Curve Decel",
+      "ctitle": "vNAVI 匝道提前弯道减速",
+      "descr": "순정 내비가 보내는 고속도로 IC·JC 진출입 연결로(0x098/0x4B0/0x4DC) 급커브 프로파일을 읽어 램프 진입 전 미리 감속합니다.",
+      "edescr": "Applies pre-deceleration for highway IC/JC ramp curvature profiles sent by stock navigation.",
+      "cdescr": "读取原车导航发送的高速出入口匝道急弯曲率配置，在进入匝道前提前减速。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "감속제어",
+      "egroup": "SPEED",
+      "cgroup": "速度控制",
+      "name": "VNaviCurveSpeedFactor",
+      "title": "vNAVI 커브 목표속도 배율",
+      "etitle": "vNAVI Curve Target Speed Factor",
+      "ctitle": "vNAVI 弯道目标速度倍率",
+      "descr": "순정 내비 곡률로 계산한 기준 커브 통과 속도에 곱하는 비율(%)입니다. 낮추면 더 천천히 돌고, 높이면 더 빠르게 통과합니다.",
+      "edescr": "Percentage multiplier applied to the reference curve speed decoded from stock navigation curvature.",
+      "cdescr": "乘以由原车导航曲率计算的基准过弯速度的百分比（%）。",
+      "min": 60,
+      "max": 140,
+      "default": 100,
+      "unit": 5,
+      "display_unit": "%",
+      "control": "stepper",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "감속제어",
+      "egroup": "SPEED",
+      "cgroup": "速度控制",
+      "name": "VNaviCurveCtrlEnd",
+      "title": "vNAVI 커브 감속 완료 여유시간",
+      "etitle": "vNAVI Curve Decel Lead Time",
+      "ctitle": "vNAVI 弯道减速提前完成时间",
+      "descr": "커브 정점 몇 초 전에 목표 속도까지 감속을 마칠지 정합니다. 값이 클수록 커브 진입 전에 더 일찍 감속을 끝냅니다.",
+      "edescr": "Seconds before the curve apex at which target curve speed should be reached.",
+      "cdescr": "在弯道顶点前多少秒完成减速到目标速度。",
+      "min": 0,
+      "max": 8,
+      "default": 3,
+      "unit": 1,
+      "display_unit": "s",
+      "control": "stepper",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
     }
   ]
 }

@@ -3,7 +3,12 @@ from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.params import Params
 from openpilot.selfdrive.car.stock_lane_markings import UNKNOWN_LANES, stock_lane_codes
-from openpilot.selfdrive.carrot.bluetooth.model import WEB_RUNTIME, CommandReader
+from openpilot.selfdrive.carrot.bluetooth.model import RUNTIME, WEB_RUNTIME, CommandReader, read_json
+from openpilot.selfdrive.carrot.bluetooth.physical import HOLD_PATH
+from openpilot.selfdrive.controls.lib.desire_lib.boundary_indicator import BoundaryIndicator
+from openpilot.selfdrive.controls.lib.desire_lib.boundary_lane import MANUAL_INDICATOR_MIN_SPEED
+from openpilot.selfdrive.controls.lib.desire_lib.indicator_observer import ModelIndicator
+from openpilot.selfdrive.controls.lib.desire_lib.auto_signal_echo import AutoSignalEcho
 from openpilot.selfdrive.carrot.road_view import NO_LANE_M, road_edges
 
 from openpilot.selfdrive.controls.lib.desire_lib.constants import (
@@ -110,6 +115,18 @@ class DesireHelper:
     self.crossing = LaneCrossing()
     self.blinker_hold_direction = LaneChangeDirection.none  # modelV2.meta.laneChangeBlinkerHold
     self.lever_turn = False  # modelV2.meta.leverTurn: the turn desire comes from a latched lever
+    self.boundary_indicator_supported = False
+    self.auto_blinker_mode = 0
+    self.boundary_indicator_enabled = False
+    self.manual_turn_indicator_enabled = False
+    self.model_desire_indicator_enabled = False
+    self.model_path_indicator_enabled = False
+    self.manual_indicator_minimum = MANUAL_INDICATOR_MIN_SPEED
+    self.boundary_indicator = BoundaryIndicator()
+    self.model_indicator = ModelIndicator()
+    self.signal_echo = AutoSignalEcho()
+    self.auto_turn_signal = LaneChangeDirection.none
+    self.auto_turn_signal_lane_change = False
 
     # keep pulse
     self.keep_pulse_timer = 0.0
@@ -175,6 +192,15 @@ class DesireHelper:
       self.laneChangeLeverWait = self.params.get_bool("LaneChangeLeverWait")
       self.laneChangeBsmAbort = self.params.get_bool("LaneChangeBsmAbort")
       self.right_ahead.limit = distance_setting(self.params)
+      try:
+        self.auto_blinker_mode = self.params.get_int("AutoBlinkerControl")
+        lamp_mode = self.boundary_indicator_supported and self.auto_blinker_mode in (1, 2)
+        self.boundary_indicator_enabled = lamp_mode and self.params.get_bool("ManualLaneChangeIndicator")
+        self.manual_turn_indicator_enabled = lamp_mode and self.params.get_bool("ManualTurnIndicator")
+        self.model_desire_indicator_enabled = lamp_mode and self.params.get_bool("ModelDesireIndicator")
+        self.model_path_indicator_enabled = lamp_mode and self.params.get_bool("ModelPathIndicator")
+      except Exception:
+        pass
       self.params_read = True
     elif self.right_ahead.limit and self.frame % 10 == 0:
       self.right_ahead.limit = distance_setting(self.params)   # switched off, it starts nothing more
@@ -204,7 +230,8 @@ class DesireHelper:
   # blinkers/ATC (원본 로직 유지, side 계산은 별개)
   # ─────────────────────────────────────────────
   def _update_driver_blinker(self, carstate):
-    st = carstate.leftBlinker * 1 + carstate.rightBlinker * 2
+    raw_st = carstate.leftBlinker * 1 + carstate.rightBlinker * 2
+    st = self.boundary_indicator.filter_lamp(raw_st) if self.boundary_indicator_supported else raw_st
     changed = st != self.driver_blinker_state
     self.driver_blinker_state = st
 
@@ -1189,3 +1216,48 @@ class DesireHelper:
     self.bsm_abort_alert = self.bsm_abort_alert_side if self.bsm_abort_alert_frames > 0 else LaneChangeDirection.none
 
     return self.desire
+
+  def update_external_indicators(self, carstate, modeldata, lateral_active, carrotMan, carrot_fresh,
+                                 indicator_valid=False, indicator_curvature=0.0, indicator_yaw_rate=None):
+    import time as _time
+    now = _time.monotonic()
+    if self.boundary_indicator_supported:
+      lamp_busy = getattr(carstate, 'cruiseCancelState', False) or self.lane_change_state in (
+        LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+      self.boundary_indicator.update(now, carstate, modeldata,
+        enabled=self.boundary_indicator_enabled, valid=indicator_valid, busy=lamp_busy)
+      if self.model_indicator.active and self.model_indicator.active.source == 'manual' and not self.boundary_indicator_enabled:
+        self.model_indicator.active = None
+      self.model_indicator.update(now, carstate, modeldata,
+        valid=indicator_valid, lateral_active=lateral_active,
+        desire_enabled=self.model_desire_indicator_enabled, path_enabled=self.model_path_indicator_enabled,
+        busy=lamp_busy, isolation=self.boundary_indicator,
+        manual_edge=self.boundary_indicator.request_direction, command_curvature=indicator_curvature,
+        feedback=read_json(HOLD_PATH, {}) if self.model_indicator.active else None,
+        manual_turn_enabled=self.manual_turn_indicator_enabled, yaw_rate=indicator_yaw_rate,
+        manual_minimum=self.manual_indicator_minimum)
+    else:
+      self.auto_turn_signal = LaneChangeDirection.none
+      self.auto_turn_signal_lane_change = False
+      return
+
+    turning = self.turn_direction != TurnDirection.none
+    changing = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+    continuing = changing if self.auto_turn_signal_lane_change else turning
+    if not carrot_fresh or not continuing or self.lane_change_direction != self.auto_turn_signal:
+      self.auto_turn_signal = LaneChangeDirection.none
+    driver_lamps = (carstate.leftBlinker * 1 + carstate.rightBlinker * 2)
+    driver_owned = driver_lamps != 0 and not (self.boundary_indicator.blocked & driver_lamps)
+    if self.auto_turn_signal == LaneChangeDirection.none and not driver_owned and self.atc_active == 1:
+      if turning and self.atc_type in ("turn left", "turn right"):
+        self.auto_turn_signal = self.lane_change_direction
+        self.auto_turn_signal_lane_change = False
+      elif self.lane_change_state == LaneChangeState.laneChangeStarting and self.atc_type in ("fork left", "fork right", "atc left", "atc right"):
+        self.auto_turn_signal = self.lane_change_direction
+        self.auto_turn_signal_lane_change = True
+    elif (self.auto_turn_signal == LaneChangeDirection.none and not driver_owned and
+          self.lane_change_state == LaneChangeState.laneChangeStarting and
+          (self.highway_change or self.right_ahead_change)):
+      self.auto_turn_signal = self.lane_change_direction
+      self.auto_turn_signal_lane_change = True
+    self.signal_echo.update(self.auto_turn_signal, self.auto_turn_signal_lane_change)

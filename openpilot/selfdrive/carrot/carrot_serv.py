@@ -310,6 +310,17 @@ class CarrotServ:
     # 默认语言，稍后在 update_params 中从 Params 读取覆盖，
     # 规则：main_ko -> 韩语；main_zh-CHS -> 中文；其他 -> 英文
     self.lang = "en"
+    self.vNaviCurveControl = 0
+    self.vNaviCurveMppControl = True
+    self.vNaviRampCurveControl = True
+    self.vNaviCurveSpeedFactor = 1.0
+    self.vNaviCurveControlEnd = 3.0
+    self.vNaviRouteDrive = False
+    self.vNaviAllowWithoutLong = False
+    self.vNaviJunctionAssist = False
+    self.vehicle_navi_tbt_active = False
+    self.vehicle_navi_tbt_hold = None
+    self.vehicle_navi_tbt_display_type = 0
 
     self.update_params()
 
@@ -343,6 +354,18 @@ class CarrotServ:
     self.autoCurveSpeedLowerLimit = int(self.params.get("AutoCurveSpeedLowerLimit"))
     self.is_metric = self.params.get_bool("IsMetric")
     self.autoRoadSpeedLimitOffset = self.params.get_int("AutoRoadSpeedLimitOffset")
+    try:
+      self.vNaviCurveControl = min(2, max(0, int(self.params.get_int("VNaviCurveControl"))))
+      self.vNaviCurveMppControl = bool(self.params.get_bool("VNaviCurveMppControl"))
+      self.vNaviRampCurveControl = bool(self.params.get_bool("VNaviRampCurveControl"))
+      raw_vn_factor = int(self.params.get_int("VNaviCurveSpeedFactor"))
+      self.vNaviCurveSpeedFactor = min(3.0, max(0.5, (raw_vn_factor if raw_vn_factor > 0 else 100) * 0.01))
+      self.vNaviCurveControlEnd = max(0.0, float(self.params.get_int("VNaviCurveCtrlEnd")))
+      self.vNaviRouteDrive = bool(self.params.get_bool("VNaviRouteDrive"))
+      self.vNaviAllowWithoutLong = bool(self.params.get_bool("VNaviAllowWithoutLong"))
+      self.vNaviJunctionAssist = bool(self.params.get_bool("VNaviJunctionAssist"))
+    except Exception:
+      pass
 
     # 读取语言设置：优先使用 LanguageSetting，与 UI 保持一致；回退读取可能存在的 "lang"
     try:
@@ -606,6 +629,128 @@ class CarrotServ:
   def _vehicle_speed_bump_enabled(self, CS):
     return (not self.external_navigation_active and self.vehicleNaviCanControl and self.autoNaviSpeedCtrlMode >= 2 and
             self._speed_bump_control_active(CS.speedBumpDistance))
+
+  @staticmethod
+  def _vehicle_navi_curve_available(CS):
+    if CS is None:
+      return False
+    road_allowed = bool(getattr(CS, "vehicleNaviCurveRoadAllowed", False))
+    reference_speed = float(getattr(CS, "vehicleNaviCurveSpeed", 0.0))
+    curvature = float(getattr(CS, "vehicleNaviCurveCurvature", 0.0))
+    route_active = bool(getattr(CS, "vehicleNaviCurveRouteActive", False))
+    route_state = int(getattr(CS, "vehicleNaviCurveRouteState", 1 if route_active else 3))
+    handed_off_ramp = route_state == 2 and bool(getattr(CS, "vehicleNaviCurveIsRamp", False))
+    return road_allowed and (route_active or route_state in (0, 1) or handed_off_ramp) and reference_speed > 0.0 and abs(curvature) >= 1e-7
+
+  def _vehicle_navi_curve_enabled(self, CS):
+    if self.vNaviCurveControl <= 0 or self.external_navigation_active or not self._vehicle_navi_curve_available(CS):
+      return False
+    is_ramp = bool(getattr(CS, "vehicleNaviCurveIsRamp", False))
+    if is_ramp and not self.vNaviRampCurveControl:
+      return False
+    route_active = bool(getattr(CS, "vehicleNaviCurveRouteActive", False))
+    route_state = int(getattr(CS, "vehicleNaviCurveRouteState", 1 if route_active else 3))
+    return route_active or (self.vNaviCurveMppControl and (route_state == 0 or (is_ramp and route_state == 2)))
+
+  def _vehicle_navi_curve_speed(self, CS):
+    if not self._vehicle_navi_curve_enabled(CS):
+      return 250.0
+    reference_speed = float(getattr(CS, "vehicleNaviCurveSpeed", 0.0))
+    target_speed = max(float(self.autoCurveSpeedLowerLimit), reference_speed * self.vNaviCurveSpeedFactor)
+    return self.calculate_current_speed(float(getattr(CS, "vehicleNaviCurveDistance", 0.0)),
+                                        target_speed, self.vNaviCurveControlEnd, self.autoNaviSpeedDecelRate)
+
+  def _vehicle_navi_junction_speed(self, CS):
+    if (not self.vNaviJunctionAssist or self.external_navigation_active or CS is None or
+        not getattr(CS, "canValid", False) or self.autoTurnControl not in (2, 3)):
+      return 250.0
+    jtype = int(getattr(CS, "vehicleNaviJunctionType", 0))
+    jdist = float(getattr(CS, "vehicleNaviJunctionDistance", 0.0))
+    if jtype != 1 or not (0.0 <= jdist <= 350.0):
+      return 250.0
+    # 고속도로/전용도로 진출 분기·감속차로(diverge taper) 안전 감속 보조
+    ceiling = max(float(self.autoCurveSpeedLowerLimit), 65.0)
+    return self.calculate_current_speed(jdist, ceiling, 2.0, self.autoNaviSpeedDecelRate)
+
+  def _vehicle_navi_tbt_label(self, display_type, turn_info):
+    lang = getattr(self, "lang", "ko")
+    if turn_info == 11:
+      return {"ko": "분기점", "en": "Fork", "zh": "分岔"}.get(lang, "Fork")
+    if display_type in (0x47, 0x0D) and turn_info == 1:
+      return {"ko": "좌측 방향", "en": "Slight left", "zh": "向左前方"}.get(lang, "Slight left")
+    if display_type in (0xA4, 0x11, 0x51, 0x93, 0x95) or (display_type == 0x2C and turn_info in (2, 4)):
+      return {"ko": "우측 출구", "en": "Right exit", "zh": "右侧出口"}.get(lang, "Right exit")
+    if display_type == 0xA1:
+      return {"ko": "고속도로 진입", "en": "Highway entry", "zh": "进入高速"}.get(lang, "Highway entry")
+    by_turn = {
+      1: {"ko": "좌회전", "en": "Left turn", "zh": "左转"},
+      2: {"ko": "우회전", "en": "Right turn", "zh": "右转"},
+      3: {"ko": "좌측 분기", "en": "Left fork", "zh": "左侧分岔"},
+      4: {"ko": "우측 분기", "en": "Right fork", "zh": "右侧分岔"},
+      6: {"ko": "톨게이트", "en": "Tollgate", "zh": "收费站"},
+      7: {"ko": "유턴", "en": "U-turn", "zh": "掉头"},
+      8: {"ko": "목적지", "en": "Destination", "zh": "目的地"},
+    }
+    entry = by_turn.get(int(turn_info))
+    return entry.get(lang, entry["en"]) if entry is not None else ""
+
+  def _apply_vehicle_navi_tbt(self, CS, delta_dist=0.0):
+    if (not self.vNaviRouteDrive or self.external_navigation_active
+        or self.xTurnInfo >= 0 or getattr(self, "nGoPosDist", 0) > 0 or CS is None):
+      self.vehicle_navi_tbt_hold = None
+      self.vehicle_navi_tbt_display_type = 0
+      if self.vehicle_navi_tbt_active:
+        if not self.external_navigation_active and self.xTurnInfo < 0:
+          self.szTBTMainText = ""
+        self.vehicle_navi_tbt_active = False
+      return
+    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+    turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
+    display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
+    horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
+    if horizon_turn:
+      self.vehicle_navi_tbt_hold = None
+    now = time.monotonic()
+    cancel_display_types = (0x00, 0x02, 0x03, 0x08, 0x09)
+    hold = self.vehicle_navi_tbt_hold
+    if hold is not None:
+      stock_roundabout_near = turn_info == 10 and turn_dist <= 60.0
+      advanced_same_route = (
+        display_type not in cancel_display_types and
+        (turn_info != hold["turn_info"] or turn_dist > max(45.0, hold["dist_m"] + 40.0))
+      )
+      if advanced_same_route and not stock_roundabout_near:
+        hold["dist_m"] -= max(0.0, float(delta_dist))
+        if hold["dist_m"] > -35.0 and now < hold["expires"]:
+          self.xTurnInfo = hold["turn_info"]
+          self.xDistToTurn = hold["dist_m"]
+          self.vehicle_navi_tbt_display_type = hold["display_type"]
+          self.szTBTMainText = self._vehicle_navi_tbt_label(hold["display_type"], hold["turn_info"])
+          self.vehicle_navi_tbt_active = True
+          return
+      self.vehicle_navi_tbt_hold = None
+
+    if ((1 <= turn_info <= 8 or turn_info == 11) and turn_dist >= 0.0) or (horizon_turn and turn_info in (1, 2) and -35.0 < turn_dist < 0.0):
+      self.xTurnInfo = turn_info
+      self.xDistToTurn = turn_dist
+      self.vehicle_navi_tbt_display_type = display_type
+      self.szTBTMainText = self._vehicle_navi_tbt_label(display_type, turn_info)
+      self.vehicle_navi_tbt_active = True
+      if not horizon_turn and turn_info in (1, 2) and turn_dist <= 35.0:
+        if turn_dist <= 0.0 and hold is not None and hold["turn_info"] == turn_info and hold["display_type"] == display_type:
+          hold["dist_m"] = min(0.0, hold["dist_m"]) - max(0.0, float(delta_dist))
+          self.vehicle_navi_tbt_hold = hold
+        else:
+          self.vehicle_navi_tbt_hold = {
+            "turn_info": turn_info,
+            "dist_m": turn_dist,
+            "display_type": display_type,
+            "expires": now + 8.0,
+          }
+      return
+    if self.vehicle_navi_tbt_active:
+      self.szTBTMainText = ""
+      self.vehicle_navi_tbt_active = False
 
   def _vehicle_school_zone_enabled(self, CS):
     if not CS.schoolZoneActive:
@@ -1999,6 +2144,7 @@ class CarrotServ:
       self.xTurnInfo = -1
       self.xDistToTurnNext = 0
       self.xTurnInfoNext = -1
+    self._apply_vehicle_navi_tbt(CS, delta_dist)
 
     sdi_speed = 250
     vehicle_camera_speed = 250
@@ -2079,6 +2225,11 @@ class CarrotServ:
 
     if self.autoTurnControl not in [1,2]:    # auto turn control
       self.atcType = self._highway_atc_type(sm, CS, v_ego) if self.autoTurnControl == 4 else "none"
+    elif self.vehicle_navi_tbt_active and not self.vNaviAllowWithoutLong:
+      long_ok = (CS is not None and sm.valid.get("carControl", False) and sm.alive.get("carControl", False) and
+                 sm["carControl"].longActive and not getattr(CS, "brakePressed", False))
+      if not long_ok:
+        self.atcType = "none"
 
 
     rear_camera_holding = rear_camera_speed < 250 and rear_camera_speed <= sdi_speed
@@ -2129,20 +2280,37 @@ class CarrotServ:
     # applied after the others (_apply_turn_cap), so it is not in speed_n_sources.
     turn_desire_speed = self._turn_desire_speed(sm)
 
+    # vNAVI 순정 내비 커브 감속 & 분기 보조 (OSM 커브 감속과 절대 겹치지 않도록 분리 중재)
+    vnavi_curve_speed = self._vehicle_navi_curve_speed(CS) if CS is not None else 250.0
+    vnavi_junction_speed = self._vehicle_navi_junction_speed(CS) if CS is not None else 250.0
+    vnavi_curve_active = vnavi_curve_speed < 250.0
+    if vnavi_curve_active:
+      speed_n_sources.append((vnavi_curve_speed, "hda"))
+      if self.active_carrot == 0:
+        self.active_carrot = 6
+    if vnavi_junction_speed < 250.0:
+      speed_n_sources.append((vnavi_junction_speed, "atc"))
+      if self.active_carrot == 0:
+        self.active_carrot = 6
+    # VNaviCurveControl == 1: vNAVI 커브가 활성일 때 OSM(route) 커브 감속 제외 (이중 감속·충돌 방지)
+    # VNaviCurveControl == 2: vNAVI 커브 단독 모드 (OSM 커브 항상 제외)
+    osm_curve_suppressed = (self.vNaviCurveControl == 2) or (self.vNaviCurveControl == 1 and vnavi_curve_active)
+
     # Navdy route preview (TMAP / Naver, 400 m ahead): a curve speed by the same physics as vturn, computed in
     # carrot_man only for TurnSpeedControlMode 2-4 in Navdy mode. Not scaled by MapTurnSpeedFactor, which belongs
     # to the turn-based route speed below.
-    preview_route_active = (self.turnSpeedControlMode in [2, 3, 4] and math.isfinite(route_preview_speed)
-                            and abs(route_preview_speed) < 250)
+    preview_route_active = (not osm_curve_suppressed and self.turnSpeedControlMode in [2, 3, 4]
+                            and math.isfinite(route_preview_speed) and abs(route_preview_speed) < 250)
     if preview_route_active:
       speed_n_sources.append((max(abs(route_preview_speed), self.autoCurveSpeedLowerLimit), "route"))
 
     route_speed = max(route_speed * self.mapTurnSpeedFactor, self.autoCurveSpeedLowerLimit)
-    if self.turnSpeedControlMode == 2:
-      if -500 < self.xDistToTurn < 500:
+    if not osm_curve_suppressed:
+      if self.turnSpeedControlMode == 2:
+        if -500 < self.xDistToTurn < 500:
+          speed_n_sources.append((route_speed, "route"))
+      elif self.turnSpeedControlMode in [3, 4]:
         speed_n_sources.append((route_speed, "route"))
-    elif self.turnSpeedControlMode in [3, 4]:
-      speed_n_sources.append((route_speed, "route"))
       #speed_n_sources.append((self.calculate_current_speed(dist, speed * self.mapTurnSpeedFactor, 0, 1.2), "route"))
 
     # This extra payload describes existing calculations; control still selects
@@ -2320,6 +2488,8 @@ class CarrotServ:
     msg.carrotMan.vehicleNaviSpeed = vehicle_navi_speed
     msg.carrotMan.vehicleNaviSectionActive = vehicle_navi_section_active
     msg.carrotMan.vehicleNaviAvailable = bool(getattr(CS, "vehicleNaviAvailable", False))
+    msg.carrotMan.vehicleNaviAtcRequiresLong = bool(self.vehicle_navi_tbt_active and not self.vNaviAllowWithoutLong)
+    msg.carrotMan.vehicleNaviAtcBlocked = bool(self.vehicle_navi_tbt_active and self.atcType == "none" and self.autoTurnControl in (1, 2))
     msg.carrotMan.carrotCmdIndex = int(self.carrotCmdIndex)
     msg.carrotMan.carrotCmd = self.carrotCmd
     msg.carrotMan.carrotArg = self.carrotArg

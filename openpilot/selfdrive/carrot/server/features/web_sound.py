@@ -8,6 +8,7 @@ from aiohttp import WSMsgType, web
 from openpilot.cereal import car, messaging
 from openpilot.common.params import Params
 from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
+from openpilot.selfdrive.ui.sound_packs import read_sound_pack_settings, resolve_sound_pack_directories
 
 
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
@@ -68,6 +69,12 @@ def _sound_directory(params: Params) -> str:
   return "sounds_eng"
 
 
+def _sound_directories(params: Params) -> tuple[str, str, str]:
+  base_dir = _sound_directory(params)
+  tts_pack, chime_pack = read_sound_pack_settings(params)
+  return resolve_sound_pack_directories(base_dir, tts_pack, chime_pack)
+
+
 def _is_tizi() -> bool:
   try:
     from openpilot.system.hardware import HARDWARE
@@ -87,6 +94,8 @@ async def _send_sound_states(ws: web.WebSocketResponse) -> None:
   volume = 1.0
   engage_volume = 1.0
   sound_directory = "sounds_eng"
+  tts_directory = "sounds_eng"
+  chime_directory = "sounds_eng"
   tizi = _is_tizi()
 
   while not ws.closed:
@@ -114,10 +123,10 @@ async def _send_sound_states(ws: web.WebSocketResponse) -> None:
     if now >= next_param_read:
       volume = _param_percent(params, "SoundVolumeAdjust")
       engage_volume = _param_percent(params, "SoundVolumeAdjustEngage")
-      sound_directory = _sound_directory(params)
+      sound_directory, tts_directory, chime_directory = _sound_directories(params)
       next_param_read = now + 1.0
 
-    signature = (alert, prompt_sequence, volume, engage_volume, sound_directory, tizi)
+    signature = (alert, prompt_sequence, volume, engage_volume, sound_directory, tts_directory, chime_directory, tizi)
     if signature != last_signature:
       sequence += 1
       await ws.send_json({
@@ -128,6 +137,8 @@ async def _send_sound_states(ws: web.WebSocketResponse) -> None:
         "volume": volume,
         "engageVolume": engage_volume,
         "soundDirectory": sound_directory,
+        "ttsDirectory": tts_directory,
+        "chimeDirectory": chime_directory,
         "tizi": tizi,
       })
       last_signature = signature

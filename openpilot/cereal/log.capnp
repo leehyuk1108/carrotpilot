@@ -859,6 +859,8 @@ struct SelfdriveState {
   # An active mirror check. Neither field authorizes any lateral motion.
   passCheckStartMonoTime @14 :UInt64;
   passCheckDirection @15 :LaneChangeDirection;
+  atcTurnStartMonoTime @16 :UInt64;
+  atcTurnDirection @17 :LaneChangeDirection;
 
   enum OpenpilotState @0xdbe58b96d2d1ac61 {
     disabled @0;
@@ -1153,6 +1155,17 @@ struct ModelDataV2 {
     autoLaneChange @35 :LaneChangeDirection;  # carrot: the side AutoTurnControl 4 signals for and is about to change to; none once it does
     autoLaneChangePosts @37 :Bool;  # carrot: posts stand in the way of AutoTurnControl 4's change: laneChangeBsmAbort was for them; without one it goes on, and the driver has to steer
     autoLaneChangeWaits @36 :Bool;  # carrot: ... it waits for a car on that side (blind-spot signal, radar or the look through the window)
+    autoTurnSignal @38 :LaneChangeDirection;
+    autoTurnSignalLaneChange @39 :Bool;
+    autoTurnSignalDirection @40 :LaneChangeDirection;
+    autoTurnSignalRequestId @41 :UInt64;
+    manualLaneIndicator @42 :LaneChangeDirection;
+    manualLaneIndicatorMonoTime @43 :UInt64;
+    observedIndicator @44 :LaneChangeDirection;
+    observedIndicatorMonoTime @45 :UInt64;
+    observedIndicatorSource @46 :Text;
+    indicatorPrepareDirection @47 :LaneChangeDirection;
+    indicatorPrepareSource @48 :Text;
 
     deprecated :group {
       brakeDisengageProb @2 :Float32;
@@ -2842,7 +2855,7 @@ struct Event {
     customReserved16 @142 :Custom.CustomReserved16;
     customReserved17 @143 :Custom.CustomReserved17;
     customReserved18 @144 :Custom.CustomReserved18;
-    customReserved19 @145 :Custom.CustomReserved19;
+    obdData @145 :Custom.ObdData;
 
     # *********** legacy + deprecated ***********
     model @9 :Deprecated.ModelData; # TODO: rename modelV2 and mark this as deprecated

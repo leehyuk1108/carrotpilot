@@ -625,6 +625,8 @@ class LatControlTorque(LatControl):
       # Past value is computed using previous desired lat accel and observed roll
       self.torque_from_nn = CI.get_ff_nn
       self.nn_friction_override = CI.lat_torque_nn_model.friction_override
+      self.center_nnff = (CP.carFingerprint == "GENESIS_GV80" and
+                          getattr(CI.lat_torque_nn_model, "model_id", "") == "2026-12-08_GV80_PURE_V4_ALL88_ROLL_+1.81DEG_TQ_-0.0180")
 
       # setup future time offsets
       # FrogPilot adds the lateral delay alone (learned, see update_live_delay); carrot's own path adds 0.2 s
@@ -961,6 +963,7 @@ class LatControlTorque(LatControl):
                                  + past_rolls + future_rolls
         torque_from_setpoint = self.torque_from_nn(nnff_setpoint_input)
         torque_from_measurement = self.torque_from_nn(nnff_measurement_input)
+        neutral = self.torque_from_nn([CS.vEgo, 0.0]) if self.center_nnff else 0.0
 
         pid_log.error = float(torque_from_setpoint - torque_from_measurement)
         # TraverseCurveSmooth off (share 0): scale 1.0, the stock blend
@@ -971,7 +974,7 @@ class LatControlTorque(LatControl):
           error_blend_factor *= 1.0 + low_share * (self.error_blend_scale - 1.0)
         if error_blend_factor > 0.0:  # blend in stronger error response when in high lat accel
           nnff_error_input = [CS.vEgo, setpoint - measurement, lateral_jerk_setpoint - lateral_jerk_measurement, 0.0]
-          torque_from_error = self.torque_from_nn(nnff_error_input)
+          torque_from_error = self.torque_from_nn(nnff_error_input) - neutral
           if sign(pid_log.error) == sign(torque_from_error) and abs(pid_log.error) < abs(torque_from_error):
             pid_log.error = float(pid_log.error * (1.0 - error_blend_factor) + torque_from_error * error_blend_factor)
         if self.low_speed_push_car and CS.vEgo < LOW_SPEED_PUSH_BP[1]:
@@ -1015,7 +1018,7 @@ class LatControlTorque(LatControl):
         nn_input = [CS.vEgo, desired_lateral_accel, friction_input, roll] \
                    + past_lateral_accels_desired + future_planned_lateral_accels \
                    + past_rolls + future_rolls
-        ff = self.torque_from_nn(nn_input)
+        ff = self.torque_from_nn(nn_input) - neutral
 
         # apply friction override for cars with low NN friction response. FrogPilot adds the linear torque of
         # zero lateral acceleration here, which is 0 (no friction term), so the parity cars add nothing.

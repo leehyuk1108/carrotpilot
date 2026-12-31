@@ -181,6 +181,8 @@ class SelfdriveD:
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
     self.atc_type_last = ""
+    self.atc_turn_start = 0
+    self.atc_turn_direction = log.LaneChangeDirection.none
     self.auto_lane_change_last = "none"
     self.always_lateral_on: bool | None = None  # last carState Always Lateral seen (None: none yet this run)
     self.stop_depart = StopDepartNotice()
@@ -437,6 +439,10 @@ class SelfdriveD:
           pass
         elif "turn" in atc_type and "turn" not in self.atc_type_last:   # fork left/right -> turn left/right
           self.events.add(EventName.audioTurn)
+          _turn_dir = {"turn left": log.LaneChangeDirection.left, "turn right": log.LaneChangeDirection.right}.get(atc_type)
+          if _turn_dir is not None:
+            self.atc_turn_start = time.monotonic_ns()
+            self.atc_turn_direction = _turn_dir
         self.atc_type_last = atc_type
 
     # A hold handed to the parking brake (display-only session from card, Traverse): a 4 s notice
@@ -905,6 +911,8 @@ class SelfdriveD:
     ss.alertHudVisual = self.AM.current_alert.visual_alert
 
     ss.distanceTraveled = float(self.distance_traveled)
+    ss.atcTurnStartMonoTime = self.atc_turn_start
+    ss.atcTurnDirection = self.atc_turn_direction
     if self.pass_advisory is not None:
       self.pass_advisory.publish_check(ss, self.AM.current_alert)
 

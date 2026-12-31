@@ -191,7 +191,13 @@
     const curRow = el("div", null, "obd-row");
     curRow.append(el("span", `선택된 OBD2: ${curObd}  |  S3 보드: ${curB1} (${btState.b1?.state || "미연결"})`, "obd-note"));
     if (btState.obd?.address) curRow.append(btn("OBD2 지정 해제", () => btPost("obd-forget")));
-    if (btState.b1?.address) curRow.append(btn("S3 등록 해제", () => btPost("b1-forget")));
+    if (btState.b1?.address) {
+      curRow.append(
+        btn("좌 깜빡이 시험(P)", () => btPost("b1-park-test", { direction: "left" })),
+        btn("우 깜빡이 시험(P)", () => btPost("b1-park-test", { direction: "right" })),
+        btn("S3 등록 해제", () => btPost("b1-forget")),
+      );
+    }
     box.append(curRow);
     const S3_UUID = "db340a90-804c-4ead-af37-8a0e6af754a1";
     const devs = (btState.devices || []).filter((d) => d.name || d.address === btState.obd?.address || d.address === btState.b1?.address);

@@ -155,6 +155,7 @@ class FluxModel:
     with open(params_file, "r") as f:
       params = json.load(f)
 
+    self.model_id = params.get("current_date_and_time", "")
     self.input_size = params["input_size"]
     self.output_size = params["output_size"]
     self.input_mean = np.array(params["input_mean"], dtype=np.float32).T

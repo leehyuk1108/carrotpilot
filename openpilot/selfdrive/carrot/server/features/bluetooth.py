@@ -173,6 +173,12 @@ async def mutate(request):
       elif operation == 'b1-forget':
         atomic_json(SETUP, {'disabled': True})
         ENROLLMENT.unlink(missing_ok=True)
+      elif operation == 'b1-park-test':
+        import secrets as _secrets
+        direction = body.get('direction')
+        if direction not in ('left', 'right'):
+          raise ValueError('direction must be left or right')
+        atomic_json(RUNTIME / 'b1-park-test.json', {'id': f'park-test:{_secrets.token_hex(6)}', 'direction': direction, 'time': time.monotonic()})
       elif operation == 'pair':
         await client.start_pair(address(body.get('address')))
       elif operation == 'cancel':

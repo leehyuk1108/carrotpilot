@@ -744,6 +744,7 @@ def main(demo=False):
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper()
+  DH.boundary_indicator_supported = (CP.brand == 'hyundai' and not CP.passive)
   DH.pass_nudge = PassNudge.for_car(CP, sm, params)
   DH.right_ahead.sensors = CP.enableBsm and not CP.radarUnavailable
 
@@ -760,8 +761,9 @@ def main(demo=False):
   io = ControlIO()
   DH.params = Tuning(io, DH.params, interval=1., raw=('LaneChangeMinSpeed',), floats=('LaneChangeDelay',),
                      ints=('LaneChangeNeedTorque', 'LaneChangeBsd', 'LaneLineCheck', 'BlinkerLatchedTurn', 'AutoTurnControl',
-                           'AutoTurnControlRightLaneChange'),
-                     bools=('LaneChangeLeverWait', 'LaneChangeBsmAbort', 'ObdControl', 'ObdTurnSignalHold'))
+                           'AutoTurnControlRightLaneChange', 'AutoBlinkerControl'),
+                     bools=('LaneChangeLeverWait', 'LaneChangeBsmAbort', 'ObdControl', 'ObdTurnSignalHold',
+                            'ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator'))
   params = Tuning(io, params, interval=1., floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'CameraYawTrimDeg'),
                   live_floats=('VEgoStopping',))   # get_stopping_speed() writes it back when it is out of range
   io.start()
@@ -1006,6 +1008,31 @@ def main(demo=False):
       modelv2_send.modelV2.meta.autoLaneChange = DH.auto_change
       modelv2_send.modelV2.meta.autoLaneChangeWaits = DH.auto_change_waits
       modelv2_send.modelV2.meta.autoLaneChangePosts = DH.posts_ahead or DH.bsm_abort_posts and DH.bsm_abort_alert != log.LaneChangeDirection.none
+      _ind_valid = (model_output_valid and not vipc_dropped_frames and sm.valid['carState'] and sm.alive['carState'] and
+                    car_state.canValid and time.monotonic() - sm.recv_time['carState'] < .35)
+      DH.update_external_indicators(
+        car_state, modelv2_send.modelV2, sm['carControl'].latActive, sm['carrotMan'],
+        carrot_fresh=sm.seen['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5,
+        indicator_valid=_ind_valid, indicator_curvature=float(action.desiredCurvature),
+        indicator_yaw_rate=float(car_state.yawRate) if _ind_valid else None,
+      )
+      modelv2_send.modelV2.meta.autoTurnSignal = DH.auto_turn_signal
+      modelv2_send.modelV2.meta.autoTurnSignalLaneChange = DH.auto_turn_signal_lane_change
+      modelv2_send.modelV2.meta.manualLaneIndicator = DH.boundary_indicator.request_direction
+      modelv2_send.modelV2.meta.manualLaneIndicatorMonoTime = int(DH.boundary_indicator.request_time * 1e9)
+      _obs = DH.model_indicator.active
+      modelv2_send.modelV2.meta.observedIndicator = _obs.direction if _obs else 0
+      modelv2_send.modelV2.meta.observedIndicatorMonoTime = int(DH.model_indicator.request_time * 1e9)
+      modelv2_send.modelV2.meta.observedIndicatorSource = DH.model_indicator.reason
+      _prep = DH.model_indicator.candidate
+      if _prep and not (DH.model_path_indicator_enabled if _prep[1] == 'model_path' else DH.model_desire_indicator_enabled):
+        _prep = None
+      if DH.boundary_indicator_enabled and DH.boundary_indicator.episode:
+        _prep = (DH.boundary_indicator.episode['direction'], 'manual')
+      if DH.manual_turn_indicator_enabled and DH.model_indicator.manual_turn.candidate:
+        _prep = DH.model_indicator.manual_turn.candidate
+      modelv2_send.modelV2.meta.indicatorPrepareDirection = _prep[0] if _prep and not _obs else 0
+      modelv2_send.modelV2.meta.indicatorPrepareSource = _prep[1] if _prep and not _obs else ''
       drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state
       drivingdata_send.drivingModelData.meta.laneChangeDirection = DH.lane_change_direction
 

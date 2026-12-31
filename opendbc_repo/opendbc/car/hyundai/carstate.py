@@ -198,6 +198,22 @@ VEHICLE_NAVI_RAMP_PROMOTED_TIMEOUT_NS = 12_000_000_000
 VEHICLE_NAVI_HDA_TIMEOUT_NS = 2_000_000_000
 VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE = 0x49
 VEHICLE_NAVI_STUB_MERGE_BRANCH_TYPE = 0x01
+VEHICLE_NAVI_GV80_TOLL_EXIST_COOLDOWN = 500.0
+VEHICLE_NAVI_GV80_TBT_TURN_TYPE = 0xa9        # 0x4B5 sub=0 선택 경로(Main Path) TBT/STUB 프레임
+VEHICLE_NAVI_GV80_TBT_TURN_MIN_ANGLE = 45.0   # 일반 교차로 좌/우회전 하한(완만 커브 오감지 차단)
+VEHICLE_NAVI_GV80_TBT_TURN_MAX_ANGLE = 135.0  # 유턴·복합교차로 상한
+VEHICLE_NAVI_GV80_FORK_MAX_DISTANCE = 2000.0  # 고속도로 분기 예고 최대 거리(m)
+VEHICLE_NAVI_GV80_RAMP_FOW_VALUES = (5, 10, 11)        # 0x4B5 BYTE_7 하위 4비트 진출입 램프/연결로 FOW
+VEHICLE_NAVI_GV80_FORK_MIN_DELTA_ANGLE = 5.0           # sub=0 vs sub=1 최소 분기 각도차(°)
+VEHICLE_NAVI_GV80_FORK_PAIR_MAX_GAP_NS = 1_500_000_000 # 0x4B5 sub=0·sub=1 쌍 최대 허용 시간차(1.5s)
+VEHICLE_NAVI_GV80_FORK_PAIR_MAX_OFFSET_DIFF = 25.0     # 0x4B5 sub=0·sub=1 쌍 최대 오프셋 차이(m)
+VEHICLE_NAVI_GV80_MAIN_STUB_SAME_NODE_M = 10.0
+VEHICLE_NAVI_GV80_TURN_REANCHOR_MAX_OFFSET = 250.0
+VEHICLE_NAVI_GV80_TURN_REANCHOR_MIN_GAIN = 30.0
+VEHICLE_NAVI_GV80_TURN_REANCHOR_TOLERANCE = 35.0
+VEHICLE_NAVI_GV80_RESET_YAW_DELTA_DEG = 25.0
+VEHICLE_NAVI_GV80_RESET_HARD_STEER_DEG = 90.0
+VEHICLE_NAVI_GV80_LANE_HORIZON_MAX_AGE = 15000.0
 VEHICLE_NAVI_JUNCTION_MAX_DISTANCE = 2500.0
 VEHICLE_NAVI_MAX_JUNCTIONS = 16
 EV4_SECTION_DISTANCE_SCALE = 20.0
@@ -385,6 +401,14 @@ class CarState(CarStateBase):
     self.ccnc_0x162 = None
     self.canfd_wrapped_navi = CP.carFingerprint == CAR.KIA_PV5
     self.canfd_ev4_navi = CP.carFingerprint == CAR.KIA_EV4
+    self.gv80_navi = CP.carFingerprint == CAR.GENESIS_GV80
+    self.vehicleNaviTbtTurnEvents = []
+    self.vehicleNaviLaneHorizon = []
+    self.vehicleNaviGv80ForkEvents = []
+    self.vehicleNaviGv80MainStubBuffer = []
+    self.vehicleNaviGv80TollgateTarget = None
+    self.vehicleNaviGv80TollCooldownUntil = None
+    self.vehicleNaviGv80YawDeltaHistory = deque(maxlen=300)
     self.navi_turn = NaviTurn(self.canfd_wrapped_navi or self.canfd_ev4_navi)
     self.canfd_wrapped_navi_full = self.canfd_ev4_navi
     self.hda_info_msg = CANFD_HDA_INFO_MSG if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else "HDA_INFO_4A3"
@@ -1158,7 +1182,10 @@ class CarState(CarStateBase):
       return default
 
   def _read_vehicle_navi_curve_params(self):
-    raw_factor = self._read_op_int("VehicleNaviCurveSpeedFactor", 100)
+    vnavi_mode = self._read_op_int("VNaviCurveControl", 0)
+    raw_factor = self._read_op_int("VNaviCurveSpeedFactor", 0) if vnavi_mode > 0 else 0
+    if raw_factor <= 0:
+      raw_factor = self._read_op_int("VehicleNaviCurveSpeedFactor", 100)
     if raw_factor <= 0:
       raw_factor = 100
     raw_lower = self._read_op_int("AutoCurveSpeedLowerLimit", 30)
@@ -1167,12 +1194,14 @@ class CarState(CarStateBase):
     raw_decel = self._read_op_int("AutoNaviSpeedDecelRate", 120)
     if raw_decel <= 0:
       raw_decel = 120
-    raw_ctrl_end = self._read_op_int("VehicleNaviCurveCtrlEnd", 3)
+    raw_ctrl_end = self._read_op_int("VNaviCurveCtrlEnd", -1) if vnavi_mode > 0 else -1
+    if raw_ctrl_end < 0:
+      raw_ctrl_end = self._read_op_int("VehicleNaviCurveCtrlEnd", 3)
     self.vehicleNaviCurveSpeedFactor = min(3.0, max(0.5, raw_factor * 0.01))
     self.vehicleNaviCurveLowerLimit = max(5.0, float(raw_lower))
     self.vehicleNaviCurveDecelRate = max(0.01, raw_decel * 0.01)
     self.vehicleNaviCurveControlEnd = max(0.0, float(raw_ctrl_end))
-    self.vehicleNaviRampCurveControl = self._read_op_bool("VehicleNaviRampCurveControl", True)
+    self.vehicleNaviRampCurveControl = self._read_op_bool("VNaviRampCurveControl", True)
 
   def _read_speedcam_params(self):
     # AutoNaviSpeedCtrlMode 3 (+mobile cameras) also decelerates for stock mobile zones (0x4BE kind 3).
@@ -1362,6 +1391,14 @@ class CarState(CarStateBase):
     return button_events
 
   def _clear_vehicle_navi_events(self, *, keep_entered_section=False):
+    if hasattr(self, "vehicleNaviTbtTurnEvents"):
+      self.vehicleNaviTbtTurnEvents = []
+    if hasattr(self, "vehicleNaviGv80ForkEvents"):
+      self.vehicleNaviGv80ForkEvents = []
+    if hasattr(self, "vehicleNaviGv80MainStubBuffer"):
+      self.vehicleNaviGv80MainStubBuffer = []
+    if hasattr(self, "vehicleNaviGv80TollgateTarget"):
+      self.vehicleNaviGv80TollgateTarget = None
     self.vehicleNaviEvents = []
     self.ev4DeferredBumps = []
     ev4_section = getattr(self, "ev4Section", None)
@@ -1743,6 +1780,257 @@ class CarState(CarStateBase):
     for i, timestamp in enumerate(list(state.timestamps)[-count:]):
       if timestamp > 0 and 0 <= now - timestamp <= VEHICLE_NAVI_HDA_TIMEOUT_NS:
         yield timestamp, {key: samples[i] for key, samples in values.items()}
+
+  def _gv80_branch_frames(self, cp, previous_ts, latest_ts, path, guidance):
+    after = max(previous_ts, self.vehicleNaviRouteResetTimestamp)
+    frames = []
+    for ts, values in self._vehicle_navi_stub_batch(cp, LEGACY_NAVI_SEGMENT_4B5_MSG):
+      raw = bytes(int(values[f"BYTE_{n}"]) for n in range(1, 9))
+      header = int.from_bytes(raw[:3], "little")
+      if (not after < ts <= latest_ts or (header >> 13) & 0x3f != path or
+          bool(raw[4] & VEHICLE_NAVI_SEGMENT_4B5_ACTIVE_MASK) != guidance or (raw[4] & 7) == 7):
+        frames.clear()
+      elif raw[3] in (VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE, VEHICLE_NAVI_STUB_MERGE_BRANCH_TYPE):
+        frames.append((ts, raw))
+    return frames
+
+  def _gv80_add_tbt_turn(self, turn_type, offset_m, turn_angle):
+    target = self.totalDistance + float(offset_m)
+    offset = float(offset_m)
+    angle = float(turn_angle)
+    for ev in self.vehicleNaviTbtTurnEvents:
+      dist_diff = abs(ev["target"] - target)
+      if dist_diff < 15.0:
+        if ev["type"] != turn_type:
+          ev["invalid"] = True
+        else:
+          ev["angle"] = angle
+          if offset <= VEHICLE_NAVI_GV80_TURN_REANCHOR_MAX_OFFSET and ev.get("min_offset", offset) > offset:
+            ev["target"] = target
+            ev["min_offset"] = offset
+        return
+      if (ev["type"] == turn_type and not ev.get("invalid") and
+          offset <= VEHICLE_NAVI_GV80_TURN_REANCHOR_MAX_OFFSET and
+          dist_diff <= VEHICLE_NAVI_GV80_TURN_REANCHOR_TOLERANCE and
+          ev.get("min_offset", 0.0) - offset >= VEHICLE_NAVI_GV80_TURN_REANCHOR_MIN_GAIN):
+        ev["target"] = target
+        ev["angle"] = angle
+        ev["min_offset"] = offset
+        return
+    invalid = False
+    for ev in self.vehicleNaviTbtTurnEvents:
+      if abs(ev["target"] - target) < 60.0 and abs(ev["angle"] + angle) > 135.0:
+        ev["invalid"] = True
+        invalid = True
+    self.vehicleNaviTbtTurnEvents.append({
+      "target": target, "type": int(turn_type), "angle": angle,
+      "min_offset": offset, "invalid": invalid,
+    })
+    self.vehicleNaviTbtTurnEvents.sort(key=lambda item: item["target"])
+    del self.vehicleNaviTbtTurnEvents[VEHICLE_NAVI_MAX_JUNCTIONS:]
+
+  def _gv80_match_main_stub(self, ts, path, offset_m):
+    buf = getattr(self, "vehicleNaviGv80MainStubBuffer", None)
+    if not buf:
+      return None
+    target = self.totalDistance + float(offset_m)
+    matches = [
+      m for m in buf
+      if m["path"] == path and m["ts"] > self.vehicleNaviRouteResetTimestamp and
+      0 <= ts - m["ts"] <= VEHICLE_NAVI_GV80_FORK_PAIR_MAX_GAP_NS and
+      (abs(m["offset"] - offset_m) <= VEHICLE_NAVI_GV80_FORK_PAIR_MAX_OFFSET_DIFF or
+       abs(m["target"] - target) <= VEHICLE_NAVI_GV80_FORK_PAIR_MAX_OFFSET_DIFF)
+    ]
+    matches = [
+      m for m in matches
+      if not any(n["ts"] > m["ts"] and abs(n["target"] - m["target"]) <= VEHICLE_NAVI_GV80_MAIN_STUB_SAME_NODE_M for n in matches)
+    ]
+    if not matches:
+      return None
+    return min(matches, key=lambda m: (abs(m["offset"] - offset_m), ts - m["ts"]))
+
+  def _gv80_add_fork_event(self, fork_type, offset_m, on_city_road=False):
+    offset = float(offset_m)
+    target = self.totalDistance + offset
+    for ev in self.vehicleNaviGv80ForkEvents:
+      if abs(ev["target"] - target) <= VEHICLE_NAVI_GV80_TURN_REANCHOR_TOLERANCE:
+        ev["type"] = int(fork_type)
+        ev["city_onramp"] = bool(on_city_road)
+        if offset <= ev.get("min_offset", offset) or offset <= VEHICLE_NAVI_GV80_TURN_REANCHOR_MAX_OFFSET:
+          ev["target"] = target
+          ev["min_offset"] = min(ev.get("min_offset", offset), offset)
+        return
+    self.vehicleNaviGv80ForkEvents.append({
+      "target": target, "type": int(fork_type), "min_offset": offset, "city_onramp": bool(on_city_road),
+    })
+    self.vehicleNaviGv80ForkEvents.sort(key=lambda item: item["target"])
+    del self.vehicleNaviGv80ForkEvents[VEHICLE_NAVI_MAX_JUNCTIONS:]
+
+  def _gv80_remove_fork_event_near(self, offset_m):
+    target = self.totalDistance + float(offset_m)
+    self.vehicleNaviGv80ForkEvents = [
+      ev for ev in self.vehicleNaviGv80ForkEvents if abs(ev["target"] - target) > VEHICLE_NAVI_GV80_TURN_REANCHOR_TOLERANCE
+    ]
+
+  def _gv80_consume_tbt_turn_frames(self, cp, previous_ts, latest_ts, path, link_class=0, hda_fresh=False):
+    if self.vehicleNaviRoutePathIndex not in (None, path):
+      self.vehicleNaviTbtTurnEvents.clear()
+      self.vehicleNaviGv80ForkEvents.clear()
+      self.vehicleNaviGv80MainStubBuffer.clear()
+      self.vehicleNaviGv80TollgateTarget = None
+    on_city_road = bool(hda_fresh and link_class not in (1, 2))
+    after = max(previous_ts, self.vehicleNaviRouteResetTimestamp)
+    for ts, values in self._vehicle_navi_stub_batch(cp, LEGACY_NAVI_SEGMENT_4B5_MSG):
+      if not after < ts <= latest_ts:
+        continue
+      raw = bytes(int(values[f"BYTE_{n}"]) for n in range(1, 9))
+      header = int.from_bytes(raw[:3], "little")
+      offset = header & 0x1fff
+      sub_path = (header >> 21) & 0x07
+      if (header >> 13) & 0x3f == path and (raw[4] & 7) != 7 and not raw[4] & VEHICLE_NAVI_SEGMENT_4B5_ACTIVE_MASK:
+        self.vehicleNaviGv80MainStubBuffer.clear()
+      if ((header >> 13) & 0x3f != path or (raw[4] & 7) == 7 or
+          not raw[4] & VEHICLE_NAVI_SEGMENT_4B5_ACTIVE_MASK or
+          not 0 < offset <= VEHICLE_NAVI_JUNCTION_MAX_DISTANCE):
+        continue
+      turn_angle = int.from_bytes(raw[5:6], "little", signed=True) * 1.40625
+      fow = raw[6] & 0x0f
+      if sub_path == 0 and raw[3] == VEHICLE_NAVI_GV80_TBT_TURN_TYPE:
+        self.vehicleNaviGv80MainStubBuffer.append({
+          "ts": ts, "path": path, "offset": float(offset),
+          "target": self.totalDistance + float(offset),
+          "angle": turn_angle, "fow": fow, "city": on_city_road,
+        })
+        self.vehicleNaviGv80MainStubBuffer = [
+          m for m in self.vehicleNaviGv80MainStubBuffer
+          if 0 <= ts - m["ts"] <= VEHICLE_NAVI_GV80_FORK_PAIR_MAX_GAP_NS
+        ][-16:]
+        if VEHICLE_NAVI_GV80_TBT_TURN_MIN_ANGLE <= abs(turn_angle) <= VEHICLE_NAVI_GV80_TBT_TURN_MAX_ANGLE:
+          self._gv80_add_tbt_turn(1 if turn_angle < 0.0 else 2, offset, turn_angle)
+      elif sub_path == 1 and raw[3] == VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE:
+        main_stub = self._gv80_match_main_stub(ts, path, offset)
+        if main_stub is None:
+          continue
+        if main_stub["fow"] in VEHICLE_NAVI_GV80_RAMP_FOW_VALUES:
+          delta_angle = main_stub["angle"] - turn_angle
+          if abs(delta_angle) >= VEHICLE_NAVI_GV80_FORK_MIN_DELTA_ANGLE:
+            city_onramp = on_city_road or main_stub["city"]
+            if city_onramp and (VEHICLE_NAVI_GV80_TBT_TURN_MIN_ANGLE <= abs(main_stub["angle"]) <=
+                                 VEHICLE_NAVI_GV80_TBT_TURN_MAX_ANGLE):
+              self._gv80_remove_fork_event_near(offset)
+              continue
+            self._gv80_add_fork_event(4 if delta_angle > 0.0 else 3, offset, on_city_road=city_onramp)
+        else:
+          self._gv80_remove_fork_event_near(offset)
+
+  def _gv80_update_lane_horizon(self, target_dist, lanes):
+    if not 1 <= int(lanes) <= 6:
+      return
+    horizon = self.vehicleNaviLaneHorizon
+    for i, (dist, _) in enumerate(horizon):
+      if abs(dist - target_dist) <= 15.0:
+        horizon[i] = (target_dist, int(lanes))
+        break
+    else:
+      horizon.append((target_dist, int(lanes)))
+      horizon.sort(key=lambda item: item[0])
+    passed = [item for item in horizon if item[0] <= self.totalDistance + 5.0]
+    future = [item for item in horizon if item[0] > self.totalDistance + 5.0]
+    self.vehicleNaviLaneHorizon = (passed[-1:] if passed else []) + future[:16]
+
+  def _gv80_current_road_lanes(self):
+    passed = [item for item in self.vehicleNaviLaneHorizon if item[0] <= self.totalDistance + 5.0]
+    if not passed:
+      return 0
+    latest_dist, latest_lanes = passed[-1]
+    if self.totalDistance - latest_dist > VEHICLE_NAVI_GV80_LANE_HORIZON_MAX_AGE:
+      return 0
+    return int(latest_lanes)
+
+  def _gv80_select_confirmed_fork(self, link_class, hda_fresh):
+    on_freeway = hda_fresh and link_class in (1, 2)
+    forks = [
+      ev for ev in self.vehicleNaviGv80ForkEvents
+      if ev["target"] >= self.totalDistance and not (on_freeway and ev.get("city_onramp"))
+    ]
+    self.vehicleNaviGv80ForkEvents = forks
+    if not (self.vehicleNaviRouteState == 1 and getattr(self, "vehicleNaviCurveRouteActive", False) and
+            hda_fresh and link_class in (0, 1, 2)):
+      return None
+    candidates = [
+      ev for ev in forks
+      if 0.0 <= ev["target"] - self.totalDistance <= VEHICLE_NAVI_GV80_FORK_MAX_DISTANCE and
+      (on_freeway or ev.get("city_onramp"))
+    ]
+    return min(candidates, key=lambda item: item["target"]) if candidates else None
+
+  def _gv80_prune_turns_on_reset(self, road_class_4b4):
+    steer_hist = getattr(self, "vehicleNaviGv80SteerHistory", None)
+    max_abs_steer = max(steer_hist, default=0.0) if steer_hist else 0.0
+    yaw_hist = getattr(self, "vehicleNaviGv80YawDeltaHistory", None)
+    yaw_delta_deg = abs(sum(yaw_hist)) if yaw_hist else 0.0
+    major_road_entry = 1 <= road_class_4b4 <= 4
+    turned = (
+      max_abs_steer >= VEHICLE_NAVI_GV80_RESET_HARD_STEER_DEG or
+      (max_abs_steer >= VEHICLE_NAVI_GV80_RESET_TURN_STEER_DEG and
+       (not yaw_hist or yaw_delta_deg >= VEHICLE_NAVI_GV80_RESET_YAW_DELTA_DEG))
+    )
+    if turned:
+      self.vehicleNaviGv80ForkEvents.clear()
+    elif major_road_entry:
+      self.vehicleNaviGv80ForkEvents = [ev for ev in self.vehicleNaviGv80ForkEvents if not ev.get("city_onramp")]
+    if not turned and not major_road_entry:
+      return
+    self.vehicleNaviTbtTurnEvents.clear()
+    self.vehicleNaviGv80TollgateTarget = None
+
+  def _update_gv80_navi_match_output(self, ret, link_class, hda_fresh):
+    if not getattr(self, "gv80_navi", False):
+      return
+    self.vehicleNaviTbtTurnEvents = [
+      ev for ev in self.vehicleNaviTbtTurnEvents if ev["target"] >= self.totalDistance
+    ]
+    if hda_fresh and self.hda_info_4a3 is not None and int(self.hda_info_4a3.get("TollExist", 0)) > 0:
+      cooldown_until = getattr(self, "vehicleNaviGv80TollCooldownUntil", None)
+      if cooldown_until is None or self.totalDistance >= cooldown_until:
+        near_tg = self.totalDistance + 40.0
+        if self.vehicleNaviGv80TollgateTarget is None:
+          self.vehicleNaviGv80TollgateTarget = near_tg
+        else:
+          self.vehicleNaviGv80TollgateTarget = min(self.vehicleNaviGv80TollgateTarget, near_tg)
+    if self.vehicleNaviGv80TollgateTarget is not None and self.vehicleNaviGv80TollgateTarget < self.totalDistance - 15.0:
+      self.vehicleNaviGv80TollgateTarget = None
+      self.vehicleNaviGv80TollCooldownUntil = self.totalDistance + VEHICLE_NAVI_GV80_TOLL_EXIST_COOLDOWN
+
+    lanes = self._gv80_current_road_lanes()
+    if lanes > 0 and getattr(ret, "vehicleNaviLaneCount", 0) == 0:
+      ret.vehicleNaviLaneCount = lanes
+    if getattr(ret, "vehicleNaviTurnInfo", -1) >= 0 or getattr(ret, "vehicleNaviTurnSource", 0) == 1:
+      return
+
+    best_turn = None
+    if self.vehicleNaviRouteState == 1 and hda_fresh and link_class != 1:
+      candidates = [ev for ev in self.vehicleNaviTbtTurnEvents
+                    if not ev.get("invalid") and ev["target"] - self.totalDistance <= 2000.0]
+      if candidates:
+        best_turn = min(candidates, key=lambda item: item["target"])
+
+    best_fork = self._gv80_select_confirmed_fork(link_class, hda_fresh)
+    if best_fork is not None and (best_turn is None or best_fork["target"] < best_turn["target"]):
+      best_turn = best_fork
+
+    tg_dist = (self.vehicleNaviGv80TollgateTarget - self.totalDistance
+               if self.vehicleNaviGv80TollgateTarget is not None else None)
+    tg_valid = tg_dist is not None and 0.0 <= tg_dist <= 1000.0
+    if tg_valid and (best_turn is None or tg_dist < best_turn["target"] - self.totalDistance):
+      ret.vehicleNaviTurnInfo = 6
+      ret.vehicleNaviTurnDistance = float(max(0.0, tg_dist))
+      ret.vehicleNaviAvailable = True
+    elif best_turn is not None:
+      ret.vehicleNaviTurnInfo = best_turn["type"]
+      ret.vehicleNaviTurnDistance = float(max(0.0, best_turn["target"] - self.totalDistance))
+      ret.vehicleNaviTurnSource = 1
+      ret.vehicleNaviAvailable = True
 
   def _vehicle_navi_hda_state(self, cp):
     if self.hda_info_4a3 is None or self.hda_info_msg not in cp.ts_nanos:
@@ -2953,6 +3241,7 @@ class CarState(CarStateBase):
       if not hasattr(self, "vehicleNaviGv80SteerHistory"):
         self.vehicleNaviGv80SteerHistory = deque(maxlen=VEHICLE_NAVI_GV80_RESET_STEER_WINDOW_FRAMES)
       self.vehicleNaviGv80SteerHistory.append(abs(float(ret.steeringAngleDeg)))
+    self.vehicleNaviGv80YawDeltaHistory.append(float(ret.yawRate) * 0.01 * 57.2957795)
     ret.vehicleNaviCurveDistance = 0.0
     ret.vehicleNaviCurveSpeed = 0.0
     ret.vehicleNaviCurveCurvature = 0.0
@@ -3084,6 +3373,7 @@ class CarState(CarStateBase):
       timestamp_4b5 = (self._vehicle_navi_message_timestamp(cp, LEGACY_NAVI_SEGMENT_4B5_MSG)
                        if len(cp.dat.get(0x4B5, b"")) == 8 else 0)
       if timestamp_4b5 > self.vehicleNaviSegment4b5Timestamp:
+        previous_4b5_timestamp = self.vehicleNaviSegment4b5Timestamp
         self.vehicleNaviSegment4b5Timestamp = timestamp_4b5
         segment_4b5 = self._decode_vehicle_navi_segment(self.navi_segment_4b5)
         road_class_4b5 = int(self.navi_segment_4b5.get("BYTE_5", 0)) & 0x7
@@ -3102,15 +3392,33 @@ class CarState(CarStateBase):
             {"calculated_route": 1 if guidance_active else 0, "path_index": segment_4b5["path_index"]},
             timestamp_4b5,
           )
+          if getattr(self, "gv80_navi", False) and guidance_active:
+            self._gv80_consume_tbt_turn_frames(cp, previous_4b5_timestamp, timestamp_4b5,
+                                               segment_4b5["path_index"], link_class=link_class, hda_fresh=hda_fresh)
           # 0x4B5 also carries STUB diverge (0x49) / merge (0x01) branch type in byte 3 and turn angle in byte 5.
-          dat_4b5 = cp.dat.get(0x4B5, b"")
-          if len(dat_4b5) == 8 and timestamp_4b5 > self.vehicleNaviRouteResetTimestamp:
+          if getattr(self, "gv80_navi", False):
+            branch_frames = self._gv80_branch_frames(cp, previous_4b5_timestamp, timestamp_4b5,
+                                                     segment_4b5["path_index"], guidance_active)
+          else:
+            dat_4b5_cur = cp.dat.get(0x4B5, b"")
+            branch_frames = ((timestamp_4b5, dat_4b5_cur),) if len(dat_4b5_cur) == 8 and timestamp_4b5 > self.vehicleNaviRouteResetTimestamp else ()
+          for branch_ts, dat_4b5 in branch_frames:
             raw_4b5 = int.from_bytes(dat_4b5, "little")
+            offset_4b5 = raw_4b5 & 0x1fff
+            path_4b5 = (raw_4b5 >> 13) & 0x3f
+            angle_4b5 = int.from_bytes(dat_4b5[5:6], "little", signed=True) * 1.40625
+            if getattr(self, "gv80_navi", False) and dat_4b5[3] == VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE:
+              main_stub = self._gv80_match_main_stub(branch_ts, path_4b5, offset_4b5)
+              if main_stub is not None:
+                if main_stub["fow"] in VEHICLE_NAVI_GV80_RAMP_FOW_VALUES:
+                  angle_4b5 = main_stub["angle"] - angle_4b5
+                else:
+                  angle_4b5 = angle_4b5 - main_stub["angle"]
             stub_4b5 = self._decode_vehicle_navi_stub({
-              "STUB_OFFSET": raw_4b5 & 0x1fff,
-              "STUB_PATH_INDEX": (raw_4b5 >> 13) & 0x3f,
+              "STUB_OFFSET": offset_4b5,
+              "STUB_PATH_INDEX": path_4b5,
               "STUB_BRANCH_TYPE": dat_4b5[3],
-              "STUB_TURN_ANGLE": int.from_bytes(dat_4b5[5:6], "little", signed=True) * 1.40625,
+              "STUB_TURN_ANGLE": angle_4b5,
             })
             if stub_4b5 is not None and (self.vehicleNaviCurvePathIndex is None or stub_4b5["path_index"] == self.vehicleNaviCurvePathIndex):
               self._add_vehicle_navi_junction(stub_4b5)
@@ -3159,16 +3467,20 @@ class CarState(CarStateBase):
         raw_4b4 = int.from_bytes(position_dat, "little")
         path_index_4b4 = (raw_4b4 >> 13) & 0x3f
         road_class_4b4 = position_dat[3] & 0x7
+        lanes_4b4 = (position_dat[4] >> 4) & 0xf
         if path_index_4b4 == 0:
-          # 호라이즌 리셋(교차로 회전·경로 재설정·재동기화): 호라이즌은 현재 지점으로
-          # 초기화하고, 방지턱 큐 정리는 직전 3초 조향각과 진입 도로등급으로 판정한다.
           self.vehicleNaviRoadHorizon = ([(self.totalDistance, road_class_4b4)]
                                          if road_class_4b4 > 0 else [])
+          if getattr(self, "gv80_navi", False):
+            self._gv80_prune_turns_on_reset(road_class_4b4)
+            self.vehicleNaviLaneHorizon = ([(self.totalDistance, lanes_4b4)] if 1 <= lanes_4b4 <= 6 else [])
           self._gv80_prune_bumps_on_reset(road_class_4b4)
           self.vehicleNaviRouteResetTimestamp = position_timestamp
           self._clear_vehicle_navi_curves()
         elif path_index_4b4 == 8:
           self._gv80_update_road_horizon(self.totalDistance + (raw_4b4 & 0x1fff), road_class_4b4)
+          if getattr(self, "gv80_navi", False) and (raw_4b4 & 0x1fff) < VEHICLE_NAVI_POSITION_INVALID_OFFSET:
+            self._gv80_update_lane_horizon(self.totalDistance + (raw_4b4 & 0x1fff), lanes_4b4)
           if self.vehicleNaviCurveRouteState not in (0, 1):
             self._apply_vehicle_navi_curve_segment({"calculated_route": 0, "path_index": 8}, position_timestamp)
 
@@ -3200,6 +3512,7 @@ class CarState(CarStateBase):
     self._consume_vehicle_navi_proshort(cp)
     self._consume_vehicle_navi_ramp_and_stub(cp)
     tbt_pending = self._update_vehicle_navi_tbt(cp, ret, link_class)
+    self._update_gv80_navi_match_output(ret, link_class, hda_fresh)
     self._update_vehicle_navi_curve_output(ret, link_class, frw_info, hda_fresh, now_ns=now_ns, tbt_pending=tbt_pending)
     self._update_vehicle_navi_junction_output(ret, link_class, frw_info, hda_fresh)
 

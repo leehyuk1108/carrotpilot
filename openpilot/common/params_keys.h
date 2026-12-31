@@ -537,6 +537,16 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ModelDesireIndicator", {PERSISTENT, BOOL, "0"}},
     {"ModelPathIndicator", {PERSISTENT, BOOL, "0"}},
     {"ObdBleDongle", {PERSISTENT, BOOL, "0"}},
+    {"SoundTtsPack", {PERSISTENT, INT, "0"}},
+    {"SoundChimePack", {PERSISTENT, INT, "0"}},
+    {"VNaviCurveControl", {PERSISTENT, INT, "0"}},
+    {"VNaviCurveMppControl", {PERSISTENT, BOOL, "1"}},
+    {"VNaviRampCurveControl", {PERSISTENT, BOOL, "1"}},
+    {"VNaviCurveSpeedFactor", {PERSISTENT, INT, "100"}},
+    {"VNaviCurveCtrlEnd", {PERSISTENT, INT, "3"}},
+    {"VNaviRouteDrive", {PERSISTENT, BOOL, "0"}},
+    {"VNaviAllowWithoutLong", {PERSISTENT, BOOL, "0"}},
+    {"VNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},
     {"ObdBleAddress", {PERSISTENT, STRING}},  // BLE ELM327 the user picked on the ssikssik Web Bluetooth page (obdd connects only to it); empty = none
     {"CanfdBlinkerKickModelMode", {PERSISTENT, INT, "0"}},
 
