@@ -22,6 +22,18 @@ REPAIR_SETTLE_S = 1   # after dropping a link that holds only a temporary key, b
 NAVDY_PHONE_UUID = '1992b7d7-c9b9-4f4f-aa7f-9fe33d95851e'   # the phone bridge app's service (navdy/phone_link.py)
 
 
+async def radio_enabled():
+  # BlueZ deliberately keeps the parent directory private because it contains bonds.
+  process = await asyncio.create_subprocess_exec('sudo', '-n', 'test', '-f', '/data/bluetooth/ENABLED',
+    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+  try:
+    return await asyncio.wait_for(process.wait(), 3) == 0
+  except TimeoutError:
+    process.kill()
+    await process.wait()
+    return False
+
+
 def properties(values):
   return {key: value[1] for key, value in values.items()}
 

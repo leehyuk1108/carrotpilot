@@ -218,7 +218,7 @@ function bootstrap_runtime_dependencies {
   fi
 
   # Carrot imports external EGL images. Use its locked wheel before SCons and UI startup.
-  if [ -f /AGNOS ] && [ "$(< /VERSION)" = "20.8-carrot-bt1" ]; then
+  if [ -f /AGNOS ] && [[ "$(< /VERSION)" == 20.8* ]]; then
     if ! ensure_python_package "importlib.metadata as md; assert md.version('comma-deps-raylib') == '6.0.0.1.post103'; import raylib" \
           "comma-deps-raylib==6.0.0.1.post103" 1; then
       return 1
