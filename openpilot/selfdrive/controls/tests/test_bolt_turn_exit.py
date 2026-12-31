@@ -36,6 +36,7 @@ def both(v_kph, path, name=NAME, on=True, plan=None, **kw):
     lc, CP = build(on, name)
     assert lc.turn_exit_ease_car == (name in BOLTS)
     lc.turn_exit_ease_car = lc.turn_exit_ease_car and part
+    lc.curve_free_part = lambda *_: 0.0   # the part for faster curves, see test_bolt_curve_free.py
     if plan is not None:
       lc.planned_angles = planner(plan)
     out.append(run(lc, CP, v_kph, path, **kw))
