@@ -1,3 +1,9 @@
+from collections import deque
+from datetime import datetime
+from enum import IntEnum
+import math
+import time
+
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
@@ -8,6 +14,13 @@ from openpilot.selfdrive.carrot.bluetooth.model import RUNTIME, WEB_RUNTIME, Com
 from openpilot.selfdrive.carrot.bluetooth.physical import HOLD_PATH
 from openpilot.selfdrive.controls.lib.desire_lib.boundary_indicator import BoundaryIndicator
 from openpilot.selfdrive.controls.lib.desire_lib.boundary_lane import MANUAL_INDICATOR_MIN_SPEED
+from openpilot.selfdrive.controls.lib.desire_lib.bus_lane import (
+  KST,
+  external_sdi_bus_lane_active,
+  extract_gps_position,
+  gyeongbu_bus_lane_operating,
+  gyeongbu_bus_lane_zone,
+)
 from openpilot.selfdrive.controls.lib.desire_lib.indicator_observer import ModelIndicator
 from openpilot.selfdrive.controls.lib.desire_lib.auto_signal_echo import AutoSignalEcho
 from openpilot.selfdrive.carrot.road_view import NO_LANE_M, road_edges
@@ -60,9 +73,56 @@ BSM_ABORT_RELEASE_S = 0.5
 # AutoTurnControl 4: posts were in the way there within that time (they stand up to some 15 m apart, and one is missed now and then)
 POSTS_S = 2.0
 
+ATC_PRE_LANE_MAX_DIST_M = 2000.0
+SIDE_REAR_FAR_MIN_DIST = 24.85
+AUTO_OVERTAKE_RETURN_MIN_WAIT_S = 5.0
+AUTO_OVERTAKE_RETURN_CLEAR_S = 3.0
+AUTO_OVERTAKE_RETURN_MIN_LANE_PROB = 0.5
+AUTO_OVERTAKE_RETURN_FRONT_MIN_GAP_M = 25.0
+AUTO_OVERTAKE_RETURN_FRONT_GAP_TIME_S = 1.2
+AUTO_OVERTAKE_RETURN_FRONT_PROJECT_S = 3.0
+AUTO_OVERTAKE_RETURN_FRONT_TTC_S = 5.0
+AUTO_OVERTAKE_RETURN_FRONT_TTC_MAX_DIST_M = 65.0
+AUTO_OVERTAKE_RETURN_REAR_BLOCK_M = 15.0
+AUTO_OVERTAKE_RETURN_REAR_CLOSING_M = 25.0
+AUTO_OVERTAKE_RETURN_CORNER_FRONT_M = 15.0
+AUTO_OVERTAKE_RETURN_CORNER_REAR_M = 20.0
+AUTO_OVERTAKE_RETURN_MAX_DPATH_M = 5.2
+
+AUTO_OVERTAKE_FAST_CONFIRM_S = 0.8
+AUTO_OVERTAKE_LEFT_CLEAR_S = 0.3
+AUTO_OVERTAKE_REAR_SAMPLE_S = 0.5
+AUTO_OVERTAKE_REAR_SAMPLE_MIN_S = 0.3
+AUTO_OVERTAKE_REAR_MIN_CLOSURE_M = 0.4
+AUTO_OVERTAKE_REAR_PROJECT_S = 2.5
+AUTO_OVERTAKE_REAR_PROJECT_GAP_M = 22.0
+AUTO_OVERTAKE_FAST_MIN_DIST_M = 25.0
+AUTO_OVERTAKE_FAST_MAX_DIST_M = 130.0
+AUTO_OVERTAKE_FAST_MIN_LEAD_SPEED_KPH = 30.0
+AUTO_OVERTAKE_FAST_MIN_LEAD_ACCEL_MPS2 = -1.5
+AUTO_OVERTAKE_BLUE_LANE_HOLD_S = 10.0
+
+
+class ReturnGate(IntEnum):
+  CLEAR = 0
+  MINIMUM = 1
+  DWELL = 2
+  ROUTE = 3
+  HOLD = 4
+  LANE = 5
+  LINE = 6
+  BLINDSPOT = 7
+  REAR = 8
+  FRONT = 9
+  INVALID = 13
+  SIDE = 14
+  QUEUED = 15
+
 
 class DesireHelper:
-  def __init__(self):
+  def __init__(self, *, has_rear_bsm: bool = False, require_live_bsm: bool = False):
+    self.has_rear_bsm = has_rear_bsm
+    self.require_live_bsm = require_live_bsm
     self.params = Params()
     self.pass_nudge = None
     self.nudged_change = False
@@ -189,6 +249,42 @@ class DesireHelper:
     self.lane_change_obstacle_left = False
     self.lane_change_obstacle_right = False
 
+    # 자동 추월 & 하위차선 자동 복귀 (현대·기아·제네시스 후측방 BSM + 전방 레이더 격리)
+    self.autoOvertakeEnabled = False
+    self.autoOvertakeReturnEnabled = True
+    self.autoOvertakeMinSpeedKph = 60
+    self.autoOvertakeSpeedDropPct = 10
+    self.autoOvertakeMaxDropPct = 30
+    self.autoOvertakeFastSpeedDiffKph = 20
+    self.autoOvertakeSlowTime = 10
+    self.autoOvertakeCooldown = 30
+    self.vNaviJunctionAssist = False
+
+    self.auto_overtake_direction = LaneChangeDirection.none
+    self.auto_overtake_slow_timer = 0.0
+    self.auto_overtake_fast_timer = 0.0
+    self.auto_overtake_left_clear_timer = 0.0
+    self.auto_overtake_rear_samples = {"left": deque(), "right": deque()}
+    self.auto_overtake_rear_block_until = {"left": 0.0, "right": 0.0}
+    self.auto_overtake_near_junction = False
+    self.overtake_start_lane = (0, 0)
+    self.auto_overtake_fast_track_id = -1
+    self.auto_overtake_fast_triggered = False
+    self.auto_overtake_cooldown = 0.0
+    self.auto_overtake_in_progress = False
+    self.auto_overtake_return_pending = False
+    self.auto_overtake_return_in_progress = False
+    self.auto_overtake_return_wait_timer = 0.0
+    self.auto_overtake_return_clear_timer = 0.0
+    self.auto_overtake_blue_lane_hold = 0.0
+    self._bus_lane_now_kst = None
+    self._bus_lane_cached_kst = None
+    self._bus_lane_kst_frame = -100
+
+  @property
+  def auto_lane_allowed(self) -> bool:
+    return bool(self.has_rear_bsm and not self.require_live_bsm)
+
   # ─────────────────────────────────────────────
   # params/model
   # ─────────────────────────────────────────────
@@ -202,6 +298,18 @@ class DesireHelper:
         self.manual_turn_indicator_enabled = lamp_mode and self.params.get_bool("ManualTurnIndicator")
         self.model_desire_indicator_enabled = lamp_mode and self.params.get_bool("ModelDesireIndicator")
         self.model_path_indicator_enabled = lamp_mode and self.params.get_bool("ModelPathIndicator")
+      except Exception:
+        pass
+      try:
+        self.autoOvertakeEnabled = bool(self.params.get_bool("AutoOvertakeEnabled"))
+        self.autoOvertakeReturnEnabled = bool(self.params.get_bool("AutoOvertakeReturnEnabled"))
+        self.autoOvertakeMinSpeedKph = max(40, min(110, int(self.params.get_int("AutoOvertakeMinSpeed"))))
+        self.autoOvertakeSpeedDropPct = max(5, min(30, int(self.params.get_int("AutoOvertakeSpeedDropPct"))))
+        self.autoOvertakeMaxDropPct = max(0, min(70, int(self.params.get_int("AutoOvertakeMaxDropPct"))))
+        self.autoOvertakeFastSpeedDiffKph = max(0, min(50, int(self.params.get_int("AutoOvertakeFastSpeedDiff"))))
+        self.autoOvertakeSlowTime = max(3, min(30, int(self.params.get_int("AutoOvertakeSlowTime"))))
+        self.autoOvertakeCooldown = max(5, min(120, int(self.params.get_int("AutoOvertakeCooldown"))))
+        self.vNaviJunctionAssist = bool(self.params.get_bool("VNaviJunctionAssist"))
       except Exception:
         pass
     if self.frame % 100 == 0:
@@ -758,6 +866,8 @@ class DesireHelper:
     self.blinker_hold_direction = LaneChangeDirection.none
     self.desire = log.Desire.none
     self.desireLog = "BSM:ABORT"
+    if self.auto_overtake_in_progress or self.auto_overtake_return_in_progress or self.auto_overtake_return_pending:
+      self._cancel_auto_overtake()
 
   def bsm_abort_clear_failed(self) -> None:
     """modeld could not clear the model's desire history: the model carries on with the change, so the change carries
@@ -812,6 +922,586 @@ class DesireHelper:
     return self.posts_ahead and not self.bsm_abort_crossed and elapsed <= BSM_ABORT_MAX_S
 
   # ─────────────────────────────────────────────
+  # 자동 추월 & 하위차선 자동 복귀 헬퍼
+  # ─────────────────────────────────────────────
+  @staticmethod
+  def _controlled_access_road(carstate) -> bool:
+    return bool(
+      getattr(carstate, "vehicleNaviControlledAccessRoad", False) or
+      getattr(carstate, "naviMotorway", False) or
+      getattr(carstate, "vehicleNaviCurveRoadAllowed", False)
+    )
+
+  @staticmethod
+  def _navi_lane_position(cs) -> tuple[int, int]:
+    if not getattr(cs, "canValid", True):
+      return 0, 0
+    lane = int(getattr(cs, "vehicleNaviCurrentLane", 0) or 0)
+    count = int(getattr(cs, "vehicleNaviLaneCount", 0) or 0)
+    if 1 <= lane <= count < 15:
+      return lane, count
+    return 0, 0
+
+  @staticmethod
+  def _curve_speed_kph(carrotMan) -> float:
+    if carrotMan is not None and getattr(carrotMan, "desiredSource", "") in ("route", "vturn", "hda_curve", "hda_ramp", "turn", "curve"):
+      speed = float(getattr(carrotMan, "desiredSpeed", 0) or 0)
+      if 0.0 < speed <= 250.0:
+        return speed
+    return math.inf
+
+  @staticmethod
+  def _pass_cruise_ms(cs) -> float:
+    kph = float(getattr(cs, "vCruise", 0.0) or 0.0)
+    if 0.0 < kph <= 250.0:
+      return kph * CV.KPH_TO_MS
+    cruise_state = getattr(cs, "cruiseState", None)
+    return float(getattr(cruise_state, "speed", 0.0) or 0.0)
+
+  def _too_slow_to_pass(self, v_ego: float, cruise_ms: float) -> bool:
+    drop = int(getattr(self, "autoOvertakeMaxDropPct", 0))
+    if not (math.isfinite(cruise_ms) and cruise_ms > 0.0 and math.isfinite(v_ego)):
+      return True
+    return drop > 0 and v_ego <= cruise_ms * (1.0 - drop * 0.01) + 1e-6
+
+  @staticmethod
+  def _atc_blocks_auto_overtake(carrotMan, preparation_m: float = 0.0) -> bool:
+    atc_type = str(getattr(carrotMan, "atcType", "") or "")
+    if atc_type in ("", "none", "none prepare", "straight", "straight prepare"):
+      return False
+    if atc_type.endswith(" prepare"):
+      dist = float(getattr(carrotMan, "xDistToTurn", 0.0) or 0.0)
+      return not (dist > max(ATC_PRE_LANE_MAX_DIST_M, float(preparation_m)))
+    return True
+
+  def _right_exit_blocks_left_overtake(self, cs, nav) -> bool:
+    if not self._controlled_access_road(cs):
+      return False
+    atc_type = str(getattr(nav, "atcType", "") or "").removesuffix(" prepare")
+    if atc_type not in ("fork right", "atc right", "fork"):
+      return False
+    lane, count = self._navi_lane_position(cs)
+    lanes_to_exit = max(1, count - lane + 1) if count > 0 else 2
+    prep_after_pass = max(ATC_PRE_LANE_MAX_DIST_M, lanes_to_exit * 500.0)
+    distance = float(getattr(nav, "xDistToTurn", 0.0) or 0.0)
+    return 0.0 < distance <= prep_after_pass + max(0.0, float(getattr(cs, "vEgo", 0.0) or 0.0)) * LANE_CHANGE_TIME_MAX
+
+  def _vehicle_navi_junction_overtake_blocked(self, carstate, carrotMan) -> bool:
+    if not self.vNaviJunctionAssist:
+      return False
+    frw_info = int(getattr(carstate, "vehicleNaviFrwInfo", 0) or 0)
+    jtype = int(getattr(carstate, "vehicleNaviJunctionType", 0) or 0)
+    jdist = float(getattr(carstate, "vehicleNaviJunctionDistance", 0.0) or 0.0)
+    if jtype not in (1, 2) and carrotMan is not None:
+      jtype = int(getattr(carrotMan, "vehicleNaviJunctionType", 0) or 0)
+      jdist = float(getattr(carrotMan, "vehicleNaviJunctionDistance", 0.0) or 0.0)
+    return frw_info > 0 or (jtype in (1, 2) and 0.0 <= jdist <= 500.0)
+
+  @staticmethod
+  def _auto_lane_rear_blocked(distance: float, relative: float) -> bool:
+    if -AUTO_OVERTAKE_RETURN_REAR_BLOCK_M <= distance <= 5.0:
+      return True
+    if -AUTO_OVERTAKE_RETURN_REAR_CLOSING_M <= distance < -AUTO_OVERTAKE_RETURN_REAR_BLOCK_M:
+      return relative > -1.0
+    return False
+
+  def _update_auto_overtake_rear_clearance(self, side: str, distance: float, now: float) -> None:
+    samples = self.auto_overtake_rear_samples[side]
+    while samples and now - samples[0][0] > AUTO_OVERTAKE_REAR_SAMPLE_S:
+      samples.popleft()
+    if not math.isfinite(distance) or distance <= 0.0:
+      samples.clear()
+      return
+    if samples and now - samples[-1][0] > AUTO_OVERTAKE_REAR_SAMPLE_MIN_S:
+      samples.clear()
+    if samples and 0.0 < distance < SIDE_REAR_FAR_MIN_DIST:
+      then, previous = samples[0]
+      elapsed = now - then
+      closure = previous - distance
+      if elapsed >= AUTO_OVERTAKE_REAR_SAMPLE_MIN_S and closure >= AUTO_OVERTAKE_REAR_MIN_CLOSURE_M:
+        projected = distance - closure / elapsed * AUTO_OVERTAKE_REAR_PROJECT_S
+        if projected < AUTO_OVERTAKE_REAR_PROJECT_GAP_M:
+          self.auto_overtake_rear_block_until[side] = now + AUTO_OVERTAKE_REAR_SAMPLE_S
+    samples.append((now, distance))
+
+  def _get_bus_lane_kst(self) -> datetime:
+    if self._bus_lane_now_kst is not None:
+      return self._bus_lane_now_kst
+    if self._bus_lane_cached_kst is None or self.frame - self._bus_lane_kst_frame >= 20:
+      self._bus_lane_cached_kst = datetime.now(KST)
+      self._bus_lane_kst_frame = self.frame
+    return self._bus_lane_cached_kst
+
+  def _bus_lane_overtake_status(self, carstate, carrotMan, *, update_hold: bool = False) -> tuple[bool, bool]:
+    controlled = self._controlled_access_road(carstate)
+    gps = extract_gps_position(carstate, carrotMan) if controlled else None
+    zone = gyeongbu_bus_lane_zone(gps[0], gps[1], gps[2]) if gps is not None else ""
+    gyeongbu_operating = gyeongbu_bus_lane_operating(zone, self._get_bus_lane_kst()) if zone else False
+    gyeongbu_off_hours = bool(zone and not gyeongbu_operating)
+
+    lane, count = self._navi_lane_position(carstate)
+    lane_valid = 1 <= lane <= count < 15
+    moving_into_lane1 = (not lane_valid) or (lane <= 2)
+
+    left_line = int(getattr(carstate, "leftLaneLine", 0) or 0)
+    left_is_blue = (left_line // 10) == 3
+
+    if update_hold:
+      if self.crossing.since >= 0.0 and not left_is_blue:
+        self.auto_overtake_blue_lane_hold = 0.0
+      elif left_is_blue and not gyeongbu_off_hours:
+        self.auto_overtake_blue_lane_hold = AUTO_OVERTAKE_BLUE_LANE_HOLD_S
+      else:
+        self.auto_overtake_blue_lane_hold = max(0.0, self.auto_overtake_blue_lane_hold - DT_MDL)
+
+    if gyeongbu_operating and moving_into_lane1:
+      return True, False
+    if not gyeongbu_off_hours and (left_is_blue or self.auto_overtake_blue_lane_hold > 0.0):
+      return True, False
+    if not gyeongbu_off_hours and moving_into_lane1 and external_sdi_bus_lane_active(carrotMan):
+      return True, False
+    return False, gyeongbu_off_hours
+
+  def _overtake_lane_confirmed(self, cs, *, allow_blue_dashed: bool = False) -> bool:
+    if not getattr(cs, "canValid", True):
+      return False
+    lane, count = self._navi_lane_position(cs)
+    if 1 <= lane <= count < 15 and lane <= 1:
+      return False
+    left_line = int(getattr(cs, "leftLaneLine", 0) or 0)
+    if left_line == 0:
+      return True
+    controlled = self._controlled_access_road(cs)
+    line_color = left_line // 10
+    if controlled:
+      return (left_line % 10 in (0, 5)) and (allow_blue_dashed or line_color != 3)
+    return left_line in (10, 15)
+
+  def _auto_overtake_return_gate(self, carstate, modeldata, radarState, *, check_rear_approach: bool = False) -> ReturnGate:
+    if self.right.lane_line_info_mod not in (0, 5):
+      return ReturnGate.LINE
+    if getattr(carstate, "naviTunnel", False) or getattr(carstate, "naviRoundabout", False):
+      return ReturnGate.ROUTE
+    if getattr(carstate, "steeringPressed", False):
+      return ReturnGate.HOLD
+    if getattr(carstate, "rightBlindspot", False) or getattr(carstate, "rightBlindspotOnnx", False) or self.right.bsd_hold_counter > 0:
+      return ReturnGate.BLINDSPOT
+    if self.right.side_object_detected:
+      return ReturnGate.SIDE
+    if not self.right.lane_change_available or not self.right.lane_available:
+      return ReturnGate.LANE
+    if getattr(carstate, "tbtRearInputsAvailable", False) and getattr(carstate, "tbtRightRearBlocked", False):
+      return ReturnGate.REAR
+    right_front_dist = float(getattr(carstate, "rightLongDist", 0.0) or 0.0)
+    if 0.0 < right_front_dist < AUTO_OVERTAKE_RETURN_CORNER_FRONT_M:
+      return ReturnGate.FRONT
+    right_rear_dist = float(getattr(carstate, "rightRearLongDist", 0.0) or 0.0)
+    if 0.0 < right_rear_dist < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
+      return ReturnGate.REAR
+    if check_rear_approach and time.monotonic() < self.auto_overtake_rear_block_until["right"]:
+      return ReturnGate.REAR
+    if getattr(self.right, "rear_far_blocked", False) or getattr(self.right, "rear_ttc_blocked", False):
+      return ReturnGate.REAR
+
+    v_ego = max(0.0, float(getattr(carstate, "vEgo", 0.0) or 0.0))
+    min_front_gap = max(AUTO_OVERTAKE_RETURN_FRONT_MIN_GAP_M, v_ego * AUTO_OVERTAKE_RETURN_FRONT_GAP_TIME_S)
+
+    if modeldata is not None:
+      lane_probs = getattr(modeldata, "laneLineProbs", None)
+      if lane_probs is not None and len(lane_probs) >= 4:
+        if float(lane_probs[2]) < AUTO_OVERTAKE_RETURN_MIN_LANE_PROB or float(lane_probs[3]) < AUTO_OVERTAKE_RETURN_MIN_LANE_PROB:
+          return ReturnGate.LINE
+      right_y_min, right_y_max = 1.2, 5.5
+      lane_lines = getattr(modeldata, "laneLines", None)
+      if lane_lines is not None and len(lane_lines) >= 4:
+        try:
+          y2 = float(lane_lines[2].y[0])
+          y3 = float(lane_lines[3].y[0])
+          if math.isfinite(y2) and math.isfinite(y3) and y3 > y2:
+            right_y_min = max(1.0, y2 - 0.5)
+            right_y_max = max(right_y_min + 2.5, y3 + 0.8)
+        except (AttributeError, IndexError, TypeError, ValueError):
+          pass
+      leads_v3 = getattr(modeldata, "leadsV3", None)
+      if leads_v3 is not None:
+        for vlead in leads_v3:
+          if float(getattr(vlead, "prob", 0.0) or 0.0) < 0.35:
+            continue
+          try:
+            vx = float(vlead.x[0])
+            vy = float(vlead.y[0])
+            vv = float(vlead.v[0]) if len(vlead.v) > 0 else v_ego
+          except (AttributeError, IndexError, TypeError, ValueError):
+            continue
+          if not (math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vv)):
+            return ReturnGate.INVALID
+          if right_y_min <= vy <= right_y_max:
+            v_rel_vis = vv - v_ego
+            if vx <= min_front_gap or vx + v_rel_vis * AUTO_OVERTAKE_RETURN_FRONT_PROJECT_S < min_front_gap:
+              return ReturnGate.FRONT
+            if v_rel_vis < -0.5 and vx < AUTO_OVERTAKE_RETURN_FRONT_TTC_MAX_DIST_M and (vx / (-v_rel_vis)) < AUTO_OVERTAKE_RETURN_FRONT_TTC_S:
+              return ReturnGate.FRONT
+
+    if radarState is not None:
+      errors = getattr(radarState, "radarErrors", None)
+      if errors is not None and any(bool(getattr(errors, name, False)) for name in ("canError", "radarFault", "wrongConfig", "radarUnavailableTemporary")):
+        return ReturnGate.INVALID
+      right_tracks = []
+      for list_name in ("leadsRight", "leadsRight2"):
+        tracks = getattr(radarState, list_name, None)
+        if tracks is not None:
+          right_tracks.extend((obj, False) for obj in tracks)
+      lead_right = getattr(radarState, "leadRight", None)
+      if lead_right is not None:
+        right_tracks.append((lead_right, False))
+      cutin_tracks = getattr(radarState, "leadsCutIn", None)
+      if cutin_tracks is not None:
+        right_tracks.extend((obj, True) for obj in cutin_tracks)
+      cutin_risk = getattr(radarState, "leadCutInRisk", None)
+      if cutin_risk is not None:
+        right_tracks.append((cutin_risk, True))
+
+      for obj, require_right_side in right_tracks:
+        if obj is None or not bool(getattr(obj, "status", False)):
+          continue
+        try:
+          d_rel = float(getattr(obj, "dRel", 255.0))
+          d_path = float(getattr(obj, "dPath", -3.0))
+          y_rel = float(getattr(obj, "yRel", d_path))
+          v_lead = float(getattr(obj, "vLead", v_ego))
+          v_rel = float(getattr(obj, "vRel", v_lead - v_ego))
+        except (TypeError, ValueError):
+          return ReturnGate.INVALID
+        if not (math.isfinite(d_rel) and math.isfinite(v_rel)):
+          return ReturnGate.INVALID
+        if require_right_side and not (d_path < -1.0 or y_rel < -1.0):
+          continue
+        if math.isfinite(d_path) and abs(d_path) > AUTO_OVERTAKE_RETURN_MAX_DPATH_M:
+          continue
+        if self._auto_lane_rear_blocked(d_rel, v_rel):
+          return ReturnGate.SIDE
+        if d_rel > 5.0:
+          if d_rel < min_front_gap or d_rel + v_rel * AUTO_OVERTAKE_RETURN_FRONT_PROJECT_S < min_front_gap:
+            return ReturnGate.FRONT
+          if v_rel < -0.5 and d_rel < AUTO_OVERTAKE_RETURN_FRONT_TTC_MAX_DIST_M and (d_rel / (-v_rel)) < AUTO_OVERTAKE_RETURN_FRONT_TTC_S:
+            return ReturnGate.FRONT
+
+    return ReturnGate.CLEAR
+
+  def _auto_overtake_left_safe(self, carstate, modeldata, radarState) -> bool:
+    if not self.left.lane_change_available or not self.left.lane_available:
+      return False
+    if self.left.lane_line_info_mod not in (0, 5):
+      return False
+    if getattr(carstate, "naviTunnel", False) or getattr(carstate, "naviRoundabout", False):
+      return False
+    if getattr(carstate, "steeringPressed", False):
+      return False
+    if getattr(carstate, "leftBlindspot", False) or getattr(carstate, "leftBlindspotOnnx", False):
+      return False
+    if self.left.bsd_hold_counter > 0 or self.left.side_object_detected:
+      return False
+    if getattr(carstate, "tbtRearInputsAvailable", False) and getattr(carstate, "tbtLeftRearBlocked", False):
+      return False
+    left_front_dist = float(getattr(carstate, "leftLongDist", 0.0) or 0.0)
+    if 0.0 < left_front_dist < AUTO_OVERTAKE_RETURN_CORNER_FRONT_M:
+      return False
+    left_rear_dist = float(getattr(carstate, "leftRearLongDist", 0.0) or 0.0)
+    if 0.0 < left_rear_dist < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
+      return False
+    if (time.monotonic() < self.auto_overtake_rear_block_until["left"] or
+        getattr(self.left, "rear_far_blocked", False) or getattr(self.left, "rear_ttc_blocked", False)):
+      return False
+
+    v_ego = max(0.0, float(getattr(carstate, "vEgo", 0.0) or 0.0))
+    min_front_gap = max(AUTO_OVERTAKE_RETURN_FRONT_MIN_GAP_M, v_ego * AUTO_OVERTAKE_RETURN_FRONT_GAP_TIME_S)
+
+    if modeldata is not None:
+      lane_probs = getattr(modeldata, "laneLineProbs", None)
+      if lane_probs is not None and len(lane_probs) >= 4:
+        if float(lane_probs[0]) < AUTO_OVERTAKE_RETURN_MIN_LANE_PROB or float(lane_probs[1]) < AUTO_OVERTAKE_RETURN_MIN_LANE_PROB:
+          return False
+      left_y_min, left_y_max = -5.5, -1.2
+      lane_lines = getattr(modeldata, "laneLines", None)
+      if lane_lines is not None and len(lane_lines) >= 4:
+        try:
+          y0 = float(lane_lines[0].y[0])
+          y1 = float(lane_lines[1].y[0])
+          if math.isfinite(y0) and math.isfinite(y1) and y0 < y1:
+            left_y_max = min(-1.0, y1 + 0.5)
+            left_y_min = min(left_y_max - 2.5, y0 - 0.8)
+        except (AttributeError, IndexError, TypeError, ValueError):
+          pass
+      leads_v3 = getattr(modeldata, "leadsV3", None)
+      if leads_v3 is not None:
+        for vlead in leads_v3:
+          if float(getattr(vlead, "prob", 0.0) or 0.0) < 0.35:
+            continue
+          try:
+            vx = float(vlead.x[0])
+            vy = float(vlead.y[0])
+            vv = float(vlead.v[0]) if len(vlead.v) > 0 else v_ego
+          except (AttributeError, IndexError, TypeError, ValueError):
+            continue
+          if not (math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vv)):
+            return False
+          if left_y_min <= vy <= left_y_max:
+            v_rel_vis = vv - v_ego
+            if vx <= min_front_gap or vx + v_rel_vis * AUTO_OVERTAKE_RETURN_FRONT_PROJECT_S < min_front_gap:
+              return False
+            if v_rel_vis < -0.5 and vx < AUTO_OVERTAKE_RETURN_FRONT_TTC_MAX_DIST_M and (vx / (-v_rel_vis)) < AUTO_OVERTAKE_RETURN_FRONT_TTC_S:
+              return False
+
+    if radarState is not None:
+      errors = getattr(radarState, "radarErrors", None)
+      if errors is not None and any(bool(getattr(errors, name, False)) for name in ("canError", "radarFault", "wrongConfig", "radarUnavailableTemporary")):
+        return False
+      left_tracks = []
+      for list_name in ("leadsLeft", "leadsLeft2"):
+        tracks = getattr(radarState, list_name, None)
+        if tracks is not None:
+          left_tracks.extend((obj, False) for obj in tracks)
+      lead_left = getattr(radarState, "leadLeft", None)
+      if lead_left is not None:
+        left_tracks.append((lead_left, False))
+      cutin_tracks = getattr(radarState, "leadsCutIn", None)
+      if cutin_tracks is not None:
+        left_tracks.extend((obj, True) for obj in cutin_tracks)
+      cutin_risk = getattr(radarState, "leadCutInRisk", None)
+      if cutin_risk is not None:
+        left_tracks.append((cutin_risk, True))
+
+      for obj, require_left_side in left_tracks:
+        if obj is None or not bool(getattr(obj, "status", False)):
+          continue
+        try:
+          d_rel = float(getattr(obj, "dRel", 255.0))
+          d_path = float(getattr(obj, "dPath", 3.0))
+          y_rel = float(getattr(obj, "yRel", d_path))
+          v_lead = float(getattr(obj, "vLead", v_ego))
+          v_rel = float(getattr(obj, "vRel", v_lead - v_ego))
+        except (TypeError, ValueError):
+          return False
+        if not (math.isfinite(d_rel) and math.isfinite(v_rel)):
+          return False
+        if require_left_side and not (d_path > 1.0 or y_rel > 1.0):
+          continue
+        if math.isfinite(d_path) and abs(d_path) > AUTO_OVERTAKE_RETURN_MAX_DPATH_M:
+          continue
+        if self._auto_lane_rear_blocked(d_rel, v_rel):
+          return False
+        if d_rel > 5.0:
+          if d_rel < min_front_gap or d_rel + v_rel * AUTO_OVERTAKE_RETURN_FRONT_PROJECT_S < min_front_gap:
+            return False
+          if v_rel < -0.5 and d_rel < AUTO_OVERTAKE_RETURN_FRONT_TTC_MAX_DIST_M and (d_rel / (-v_rel)) < AUTO_OVERTAKE_RETURN_FRONT_TTC_S:
+            return False
+
+    return True
+
+  def _auto_overtake_driver_veto(self, carstate) -> int:
+    if self.lane_change_state == LaneChangeState.off and self.carrot_lane_change_count <= 0:
+      return BLINKER_NONE
+    if self.auto_overtake_in_progress:
+      side, opposed = BLINKER_LEFT, carstate.steeringTorque < 0
+    elif self.auto_overtake_return_in_progress:
+      side, opposed = BLINKER_RIGHT, carstate.steeringTorque > 0
+    else:
+      return BLINKER_NONE
+    if not (carstate.steeringPressed and opposed):
+      return BLINKER_NONE
+    self._cancel_auto_overtake()
+    return side
+
+  def _cancel_auto_overtake(self) -> None:
+    self.auto_overtake_in_progress = False
+    self.auto_overtake_fast_triggered = False
+    self.auto_overtake_return_pending = False
+    self.auto_overtake_return_in_progress = False
+    self.auto_overtake_return_wait_timer = 0.0
+    self.auto_overtake_return_clear_timer = 0.0
+    self.overtake_start_lane = (0, 0)
+    self.auto_overtake_cooldown = float(self.autoOvertakeCooldown)
+    if self.carrot_lane_change_count > 0:
+      self.carrot_lane_change_count = 0
+
+  def _update_auto_overtake(self, carstate, lateral_active, below_lane_change_speed, trailer_maneuver_blocked,
+                            carrotMan, radarState, driver_enabled, stalk_press, remote, driver_st=BLINKER_NONE,
+                            modeldata=None, route_blocks_overtake=False) -> None:
+    self.auto_overtake_cooldown = max(0.0, self.auto_overtake_cooldown - DT_MDL)
+    now = time.monotonic()
+
+    if self.autoOvertakeEnabled and self.auto_lane_allowed:
+      self._update_auto_overtake_rear_clearance("right", float(getattr(carstate, "rightRearLongDist", 0.0) or 0.0), now)
+    else:
+      self.auto_overtake_rear_samples["right"].clear()
+      self.auto_overtake_rear_block_until["right"] = 0.0
+
+    if not self.auto_lane_allowed or not self.autoOvertakeEnabled:
+      self.auto_overtake_rear_samples["left"].clear()
+      self.auto_overtake_rear_block_until["left"] = 0.0
+      self.auto_overtake_blue_lane_hold = 0.0
+      self.auto_overtake_slow_timer = 0.0
+      self.auto_overtake_fast_timer = 0.0
+      self.auto_overtake_left_clear_timer = 0.0
+      self.auto_overtake_fast_track_id = -1
+      self.auto_overtake_fast_triggered = False
+      self.auto_overtake_return_clear_timer = 0.0
+      self.auto_overtake_return_wait_timer = 0.0
+      self.auto_overtake_in_progress = False
+      self.auto_overtake_return_pending = False
+      self.auto_overtake_return_in_progress = False
+      return
+
+    self._update_auto_overtake_rear_clearance("left", float(getattr(carstate, "leftRearLongDist", 0.0) or 0.0), now)
+    bus_lane_blocked, gyeongbu_off_hours = self._bus_lane_overtake_status(carstate, carrotMan, update_hold=True)
+
+    executing_lc = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+    expected_echo = (BLINKER_LEFT if self.auto_overtake_in_progress else
+                     BLINKER_RIGHT if self.auto_overtake_return_in_progress else BLINKER_NONE)
+    same_side_lamp_echo = (executing_lc and expected_echo != BLINKER_NONE and
+                           stalk_press == BLINKER_NONE and driver_st == expected_echo)
+    driver_cancel = (driver_enabled and not same_side_lamp_echo) or stalk_press != BLINKER_NONE
+
+    if driver_cancel or not lateral_active or trailer_maneuver_blocked or \
+       not getattr(getattr(carstate, "cruiseState", None), "enabled", False):
+      self.auto_overtake_slow_timer = 0.0
+      self.auto_overtake_fast_timer = 0.0
+      self.auto_overtake_left_clear_timer = 0.0
+      self.auto_overtake_fast_track_id = -1
+      self.auto_overtake_fast_triggered = False
+      self.auto_overtake_return_clear_timer = 0.0
+      self.auto_overtake_return_wait_timer = 0.0
+      self.auto_overtake_in_progress = False
+      self.auto_overtake_return_pending = False
+      self.auto_overtake_return_in_progress = False
+      return
+
+    prep_dist = float(getattr(self.right_ahead, "limit", 0) or 0)
+    hold = below_lane_change_speed or bool(remote) or self.turn_desire_state
+    if hold or self._vehicle_navi_junction_overtake_blocked(carstate, carrotMan) or \
+       self._atc_blocks_auto_overtake(carrotMan, prep_dist):
+      self.auto_overtake_slow_timer = 0.0
+      self.auto_overtake_fast_timer = 0.0
+      self.auto_overtake_left_clear_timer = 0.0
+      self.auto_overtake_fast_track_id = -1
+      self.auto_overtake_return_clear_timer = 0.0
+      return
+
+    if self.lane_change_state != LaneChangeState.off or self.carrot_lane_change_count > 0:
+      return
+
+    pulse_frames = max(int(0.5 / DT_MDL), int((self.laneChangeDelay + 0.5) / DT_MDL))
+
+    if self.auto_overtake_return_pending:
+      if not self.autoOvertakeReturnEnabled:
+        self.auto_overtake_return_pending = False
+        self.auto_overtake_return_wait_timer = 0.0
+        self.auto_overtake_return_clear_timer = 0.0
+        return
+      self.auto_overtake_return_wait_timer += DT_MDL
+      gate = self._auto_overtake_return_gate(carstate, modeldata, radarState, check_rear_approach=True)
+      if gate == ReturnGate.CLEAR:
+        self.auto_overtake_return_clear_timer += DT_MDL
+      else:
+        self.auto_overtake_return_clear_timer = 0.0
+
+      waited = self.auto_overtake_return_wait_timer >= AUTO_OVERTAKE_RETURN_MIN_WAIT_S
+      ready = waited and self.auto_overtake_return_clear_timer >= AUTO_OVERTAKE_RETURN_CLEAR_S
+      if ready:
+        self.carrot_lane_change_count = pulse_frames
+        self.carrot_blinker_state = BLINKER_RIGHT
+        self.auto_overtake_return_pending = False
+        self.auto_overtake_return_in_progress = True
+        self.auto_overtake_return_wait_timer = 0.0
+        self.auto_overtake_return_clear_timer = 0.0
+      return
+
+    if route_blocks_overtake or bus_lane_blocked or not self._overtake_lane_confirmed(carstate, allow_blue_dashed=gyeongbu_off_hours):
+      self.auto_overtake_slow_timer = self.auto_overtake_fast_timer = self.auto_overtake_left_clear_timer = 0.0
+      self.auto_overtake_fast_track_id = -1
+      return
+
+    if self.auto_overtake_cooldown > 0.0 or self.auto_overtake_in_progress or self.auto_overtake_return_in_progress:
+      return
+
+    v_cruise_ms = self._pass_cruise_ms(carstate)
+    pass_speed = min(v_cruise_ms, self._curve_speed_kph(carrotMan) * CV.KPH_TO_MS)
+    if carrotMan is not None and getattr(carrotMan, "desiredSource", "") in ("hda", "cam", "hda_section", "section", "school"):
+      cap = float(getattr(carrotMan, "desiredSpeed", 0) or 0)
+      if 0.0 < cap <= 250.0:
+        pass_speed = min(pass_speed, cap * CV.KPH_TO_MS)
+
+    lead_one = getattr(radarState, "leadOne", None)
+    lead_active = bool(lead_one is not None and getattr(lead_one, "status", False))
+
+    min_cruise_ms = float(self.autoOvertakeMinSpeedKph) * CV.KPH_TO_MS
+    speed_ratio = max(0.5, min(0.98, 1.0 - float(self.autoOvertakeSpeedDropPct) * 0.01))
+    slow_time_s = float(self.autoOvertakeSlowTime)
+    cooldown_s = float(self.autoOvertakeCooldown)
+
+    too_slow_for_overtake = self._too_slow_to_pass(carstate.vEgo, v_cruise_ms)
+    lead_passable = pass_speed >= v_cruise_ms or float(getattr(lead_one, "vLead", math.inf)) < pass_speed
+    slow_candidate = (v_cruise_ms >= min_cruise_ms and lead_active and lead_passable and not too_slow_for_overtake and
+                      carstate.vEgo <= pass_speed * speed_ratio + 1e-6)
+    if slow_candidate:
+      self.auto_overtake_slow_timer += DT_MDL
+    else:
+      self.auto_overtake_slow_timer = 0.0
+
+    fast_diff_kph = int(getattr(self, "autoOvertakeFastSpeedDiffKph", 0))
+    fast_candidate = False
+    if fast_diff_kph > 0 and self._controlled_access_road(carstate) and \
+       v_cruise_ms >= min_cruise_ms and not too_slow_for_overtake and \
+       lead_active and bool(getattr(lead_one, "radar", False)):
+      track_id = int(getattr(lead_one, "radarTrackId", -1))
+      d_rel = float(getattr(lead_one, "dRel", 0.0) or 0.0)
+      v_lead = float(getattr(lead_one, "vLead", 0.0) or 0.0)
+      a_lead = float(getattr(lead_one, "aLeadK", 0.0) or 0.0)
+      fast_diff_ms = float(fast_diff_kph) * CV.KPH_TO_MS
+      min_lead_ms = AUTO_OVERTAKE_FAST_MIN_LEAD_SPEED_KPH * CV.KPH_TO_MS
+      fast_candidate = (
+        track_id >= 0 and math.isfinite(d_rel) and math.isfinite(v_lead) and math.isfinite(a_lead) and
+        AUTO_OVERTAKE_FAST_MIN_DIST_M <= d_rel <= AUTO_OVERTAKE_FAST_MAX_DIST_M and
+        v_lead >= min_lead_ms and a_lead >= AUTO_OVERTAKE_FAST_MIN_LEAD_ACCEL_MPS2 and
+        (pass_speed - v_lead) >= fast_diff_ms - 1e-6 and
+        carstate.vEgo >= v_lead - 5.0 * CV.KPH_TO_MS
+      )
+      if fast_candidate:
+        if track_id != self.auto_overtake_fast_track_id:
+          self.auto_overtake_fast_track_id = track_id
+          self.auto_overtake_fast_timer = 0.0
+        self.auto_overtake_fast_timer += DT_MDL
+      else:
+        self.auto_overtake_fast_timer = 0.0
+        self.auto_overtake_fast_track_id = -1
+    else:
+      self.auto_overtake_fast_timer = 0.0
+      self.auto_overtake_fast_track_id = -1
+
+    if (slow_candidate or fast_candidate) and self._auto_overtake_left_safe(carstate, modeldata, radarState):
+      self.auto_overtake_left_clear_timer += DT_MDL
+    else:
+      self.auto_overtake_left_clear_timer = 0.0
+
+    left_clear = self.auto_overtake_left_clear_timer + 1e-6 >= AUTO_OVERTAKE_LEFT_CLEAR_S
+    fast_ready = left_clear and self.auto_overtake_fast_timer + 1e-6 >= AUTO_OVERTAKE_FAST_CONFIRM_S
+    slow_ready = left_clear and self.auto_overtake_slow_timer + 1e-6 >= slow_time_s
+    if fast_ready or slow_ready:
+      self.carrot_lane_change_count = pulse_frames
+      self.carrot_blinker_state = BLINKER_LEFT
+      self.auto_overtake_slow_timer = 0.0
+      self.auto_overtake_fast_timer = 0.0
+      self.auto_overtake_left_clear_timer = 0.0
+      if slow_ready:
+        self.auto_overtake_fast_track_id = -1
+      self.auto_overtake_near_junction = self._vehicle_navi_junction_overtake_blocked(carstate, carrotMan)
+      self.auto_overtake_fast_triggered = fast_ready and not slow_ready
+      self.auto_overtake_in_progress = True
+      self.auto_overtake_return_pending = False
+      self.auto_overtake_return_in_progress = False
+      self.auto_overtake_cooldown = cooldown_s
+
+  # ─────────────────────────────────────────────
   # main update
   # ─────────────────────────────────────────────
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *, stock_sample_fresh=False,
@@ -833,6 +1523,7 @@ class DesireHelper:
     prev_lane_change_state = self.lane_change_state
     lever_decided_turn = False
     self.bsm_aborted = False
+    overtake_completed = False
 
     # per-side compute (좌/우 모두)
     stock_codes = stock_lane_codes(carstate) if self.laneLineCheck >= 1 else None
@@ -878,6 +1569,18 @@ class DesireHelper:
       driver_enabled = driver_changed = False  # one-touch request timed out: ignore the lamp until it goes dark
     remote_allowed = lateral_active and carstate.canValid and not below_lane_change_speed and not trailer_maneuver_blocked
     remote = self.bluetooth_commands.read(allowed=remote_allowed)
+    cancel_auto_overtake = self._auto_overtake_driver_veto(carstate)
+    route_blocks_overtake = bool(
+      (nav_allowed and self._atc_side(carrotMan.atcType)) or
+      self.highway_lane.active or self.right_ahead_asked or self.web_lane.active or
+      (self.pass_nudge is not None and self.pass_nudge.pending) or
+      self._right_exit_blocks_left_overtake(carstate, carrotMan)
+    )
+    self._update_auto_overtake(
+      carstate, lateral_active, below_lane_change_speed, trailer_maneuver_blocked,
+      carrotMan, radarState, driver_enabled, stalk_press, remote,
+      driver_st=driver_st, modeldata=modeldata, route_blocks_overtake=route_blocks_overtake,
+    )
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote, nav_allowed=nav_allowed)
 
     # Carrot web lane-change button: only when nothing else asks for a change or a turn, and it gives way to anything
@@ -1016,7 +1719,9 @@ class DesireHelper:
       self.next_lane_change = False
 
     # ───────────────────────── FSM ─────────────────────────
-    if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked:
+    if cancel_auto_overtake or not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked:
+      if cancel_auto_overtake:
+        self.blinker_ignore = True
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
       self.turn_direction = TurnDirection.none
@@ -1140,7 +1845,7 @@ class DesireHelper:
               # Driver blinkers retain the existing retry behavior.
               block_released_auto = block_released and (driver_enabled or self.auto_lane_change_enable) and \
                                     not atc_lane_change_retry_line_blocked
-              start_gate = (side.lane_change_available_geom and self.lane_change_delay == 0) or \
+              start_gate = (side.lane_change_available_geom and (self.lane_change_delay == 0 or self.auto_overtake_fast_triggered)) or \
                            side.lane_line_info_edge_detect or solid_line_blocked or block_released_auto or atc_line_release
               if stock_codes is not None:
                 stock_line = stock_codes[0 if blinker_state == BLINKER_LEFT else 1]
@@ -1151,12 +1856,33 @@ class DesireHelper:
                   atc_line_release = False
                   start_gate = (stock_line == 1 and solid_line_blocked and driver_enabled and
                                 torque_applied and side_clear_without_line)
-                start_gate = start_gate and self.lane_change_delay == 0
+                start_gate = start_gate and (self.lane_change_delay == 0 or self.auto_overtake_fast_triggered)
               if web_driving and not (asked.ready and (self.highway_line_ok if asked is self.highway_lane else
                                                        self._web_line_ok(carstate, stock_sample_fresh, blinker_state))):
                 start_gate = False   # never over a line not known to be dashed, never without its lamp seen answered
               if web_driving and self.right_ahead_asked and route != blinker_state:
                 start_gate = False   # the route has just stopped asking for it
+              if self.auto_overtake_return_in_progress and not driver_enabled:
+                if self._auto_overtake_return_gate(carstate, modeldata, radarState, check_rear_approach=True) != ReturnGate.CLEAR:
+                  start_gate = False
+                  self.carrot_lane_change_count = 0
+                  self.lane_change_state = LaneChangeState.off
+                  self.lane_change_direction = LaneChangeDirection.none
+              if self.auto_overtake_in_progress and not driver_enabled:
+                bus_blocked_now, gyeongbu_off_now = self._bus_lane_overtake_status(carstate, carrotMan, update_hold=False)
+                if (
+                  route_blocks_overtake or bus_blocked_now or self.auto_overtake_near_junction or
+                  not self._overtake_lane_confirmed(carstate, allow_blue_dashed=gyeongbu_off_now) or
+                  not self._auto_overtake_left_safe(carstate, modeldata, radarState)
+                ):
+                  start_gate = False
+                  self.carrot_lane_change_count = 0
+                  self.lane_change_state = LaneChangeState.off
+                  self.lane_change_direction = LaneChangeDirection.none
+                  self.auto_overtake_in_progress = False
+                  self.auto_overtake_fast_triggered = False
+                  self.auto_overtake_left_clear_timer = 0.0
+                  self.auto_overtake_cooldown = 0.0
               if start_gate and not lever_undecided:
                 if nudge:
                   # No torque override of a solid marking, radar obstacle or BSD.
@@ -1185,6 +1911,12 @@ class DesireHelper:
                     # 여기서는 시작 직전 안전성 체크
                     if side.lane_change_available or atc_line_release:
                       self.lane_change_state = LaneChangeState.laneChangeStarting
+                if self.lane_change_state == LaneChangeState.laneChangeStarting:
+                  if self.auto_overtake_in_progress or self.auto_overtake_return_in_progress:
+                    self.carrot_lane_change_count = 0
+                  if self.auto_overtake_in_progress:
+                    self.overtake_start_lane = self._navi_lane_position(carstate)
+                    self.auto_overtake_fast_track_id = -1
 
         elif self.lane_change_state == LaneChangeState.laneChangeStarting:
           # A press before the car centre crossed the line re-lights this change's lamp and is ignored (never a second
@@ -1212,6 +1944,12 @@ class DesireHelper:
             self.queued_lane_change = stalk_press
           self.lane_change_ll_prob = min(self.lane_change_ll_prob + DT_MDL, 1.0)
           if self.lane_change_ll_prob > 0.99:
+            finished_dir = self.lane_change_direction
+            if finished_dir == LaneChangeDirection.left and self.auto_overtake_in_progress:
+              start_lane, start_count = self.overtake_start_lane
+              lane, count = self._navi_lane_position(carstate)
+              moved_left = count == start_count and lane > 0 and lane == start_lane - 1
+              overtake_completed = (crossed or moved_left) and not carstate.steeringPressed
             self.lane_change_direction = LaneChangeDirection.none
             if desire_enabled:
               self.lane_change_state = LaneChangeState.preLaneChange
@@ -1257,7 +1995,7 @@ class DesireHelper:
         self._drop_asked(asked, "the lane-change logic let it go")
     if self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):
       self.web_change = self.highway_change = self.right_ahead_change = False
-    if self.web_change and not driver_enabled and \
+    if (self.web_change or self.auto_overtake_in_progress or self.auto_overtake_return_in_progress) and not driver_enabled and \
        self.lane_change_direction in (LaneChangeDirection.left, LaneChangeDirection.right):
       blinker_state = BLINKER_LEFT if self.lane_change_direction == LaneChangeDirection.left else BLINKER_RIGHT
 
@@ -1270,6 +2008,8 @@ class DesireHelper:
       # a web change: against its own side, whatever the lever says now (the other way plus torque cancels it too)
       steering_pressed_cancel = steering_pressed_cancel or self._against(
         carstate, BLINKER_LEFT if self.lane_change_direction == LaneChangeDirection.left else BLINKER_RIGHT)
+    if steering_pressed_cancel and (self.auto_overtake_in_progress or self.auto_overtake_return_in_progress):
+      self._cancel_auto_overtake()
     if steering_pressed_cancel and self.right_ahead_change:
       self.right_ahead.refuse(self.highway_lane.clock())
     elif steering_pressed_cancel and self.highway_change:
@@ -1337,6 +2077,43 @@ class DesireHelper:
     self.bsm_abort_alert_frames = max(0, self.bsm_abort_alert_frames - 1)
     self.bsm_abort_alert = self.bsm_abort_alert_side if self.bsm_abort_alert_frames > 0 else LaneChangeDirection.none
 
+    lc_active_states = (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+    if self.lane_change_state not in lc_active_states:
+      self.auto_overtake_direction = LaneChangeDirection.none
+    elif prev_lane_change_state not in lc_active_states:
+      self.auto_overtake_direction = LaneChangeDirection.none
+      if not (driver_enabled or physical_stalk_press or remote or self.web_change):
+        if self.auto_overtake_in_progress and self.lane_change_direction == LaneChangeDirection.left:
+          self.auto_overtake_direction = LaneChangeDirection.left
+        elif self.auto_overtake_return_in_progress and self.lane_change_direction == LaneChangeDirection.right:
+          self.auto_overtake_direction = LaneChangeDirection.right
+
+    if self.auto_overtake_in_progress and self.lane_change_state not in lc_active_states:
+      if prev_lane_change_state in lc_active_states:
+        self.auto_overtake_in_progress = False
+        self.auto_overtake_fast_triggered = False
+        self.auto_overtake_return_pending = overtake_completed and self.autoOvertakeReturnEnabled
+        self.overtake_start_lane = (0, 0)
+        self.auto_overtake_return_wait_timer = 0.0
+        self.auto_overtake_return_clear_timer = 0.0
+        self.auto_overtake_cooldown = float(self.autoOvertakeCooldown)
+      elif self.lane_change_state == LaneChangeState.off and (
+        prev_lane_change_state == LaneChangeState.preLaneChange or self.carrot_lane_change_count <= 0
+      ):
+        self.auto_overtake_in_progress = False
+        self.auto_overtake_fast_triggered = False
+
+    if self.auto_overtake_return_in_progress and self.lane_change_state not in lc_active_states:
+      if prev_lane_change_state in lc_active_states:
+        self.auto_overtake_return_in_progress = False
+        self.auto_overtake_cooldown = float(self.autoOvertakeCooldown)
+      elif self.lane_change_state == LaneChangeState.off and (
+        prev_lane_change_state == LaneChangeState.preLaneChange or self.carrot_lane_change_count <= 0
+      ):
+        self.auto_overtake_return_in_progress = False
+        self.auto_overtake_return_pending = True
+        self.auto_overtake_return_clear_timer = 0.0
+
     return self.desire
 
   def update_external_indicators(self, carstate, modeldata, lateral_active, carrotMan, carrot_fresh,
@@ -1367,7 +2144,8 @@ class DesireHelper:
     turning = self.turn_direction != TurnDirection.none
     changing = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
     continuing = changing if self.auto_turn_signal_lane_change else turning
-    if not carrot_fresh or not nav_allowed or not continuing or self.lane_change_direction != self.auto_turn_signal:
+    overtake_continuing = changing and self.auto_overtake_direction != LaneChangeDirection.none
+    if (not overtake_continuing and (not carrot_fresh or not nav_allowed)) or not continuing or self.lane_change_direction != self.auto_turn_signal:
       self.auto_turn_signal = LaneChangeDirection.none
     raw_lamps = (carstate.leftBlinker * 1 + carstate.rightBlinker * 2)
     echo_owned = (self.auto_signal_echo_side != BLINKER_NONE and (raw_lamps & self.auto_signal_echo_side) == raw_lamps)
@@ -1379,9 +2157,10 @@ class DesireHelper:
       elif self.lane_change_state == LaneChangeState.laneChangeStarting and self.atc_type in ("fork left", "fork right", "atc left", "atc right"):
         self.auto_turn_signal = self.lane_change_direction
         self.auto_turn_signal_lane_change = True
-    elif (self.auto_turn_signal == LaneChangeDirection.none and nav_allowed and not driver_owned and
+    elif (self.auto_turn_signal == LaneChangeDirection.none and not driver_owned and
           self.lane_change_state == LaneChangeState.laneChangeStarting and
-          (self.highway_change or self.right_ahead_change)):
+          ((nav_allowed and (self.highway_change or self.right_ahead_change)) or
+           self.auto_overtake_direction != LaneChangeDirection.none)):
       self.auto_turn_signal = self.lane_change_direction
       self.auto_turn_signal_lane_change = True
     self.signal_echo.update(self.auto_turn_signal, self.auto_turn_signal_lane_change)

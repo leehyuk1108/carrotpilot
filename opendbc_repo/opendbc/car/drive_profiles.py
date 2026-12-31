@@ -11,8 +11,10 @@ EXCLUDED_FINGERPRINTS = frozenset({
   "HYUNDAI_ELANTRA",
 })
 
-# HyundaiFlags.CANFD 비트값 (values.py 순환 임포트 방지)
-_HYUNDAI_CANFD_FLAG = 2 ** 12
+# HyundaiFlags.CANFD 비트값 (values.py 순환 임포트 방지: HyundaiFlags.CANFD == 2 ** 13)
+_HYUNDAI_CANFD_FLAG = 2 ** 13
+_HYUNDAI_CORNER_RADAR_241_EXT_FLAG = 2 ** 21
+_HYUNDAI_CANFD_REAR_BSM_EXT_FLAG = 2 ** 25
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +94,23 @@ def is_hyundai_canfd_enhanced(CP) -> bool:
 def is_hyundai_brand_isolated(CP) -> bool:
   """현대·기아·제네시스 브랜드 격리 가드 (GM은 항상 False, 외부 보드 깜빡이·현기 OBD용)."""
   return CP is not None and getattr(CP, "brand", "") == "hyundai"
+
+
+def has_hyundai_auto_overtake_support(CP) -> bool:
+  """현대·기아·제네시스 자동 추월·복귀 허용 가드 (후측방 BSM + 전방 레이더 필수, GM·EV6·엘란트라 AD 제외)."""
+  if not is_hyundai_brand_isolated(CP) or getattr(CP, "passive", False):
+    return False
+  if getattr(CP, "carFingerprint", "") in EXCLUDED_FINGERPRINTS:
+    return False
+  if getattr(CP, "radarUnavailable", True):
+    return False
+  flags = int(getattr(CP, "flags", 0))
+  ext_flags = int(getattr(CP, "extFlags", 0))
+  if flags & _HYUNDAI_CANFD_FLAG:
+    # CAN-FD: 전방 전용 0x1E5만 있는 차량은 제외하고 후측방 0x1BA(CANFD_REAR_BSM) 또는 GV80 0x241 코너레이더가 확인된 차량만 허용
+    has_rear_corner = bool(ext_flags & (_HYUNDAI_CANFD_REAR_BSM_EXT_FLAG | _HYUNDAI_CORNER_RADAR_241_EXT_FLAG))
+    return has_rear_corner and (bool(getattr(CP, "enableBsm", False)) or bool(ext_flags & _HYUNDAI_CORNER_RADAR_241_EXT_FLAG))
+  return bool(getattr(CP, "enableBsm", False))
 
 
 def drive_profile(fingerprint: str) -> DriveProfile:

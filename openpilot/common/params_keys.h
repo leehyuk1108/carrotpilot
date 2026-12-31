@@ -557,4 +557,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     // [WIP-FD] HKG CAN-FD & External Blinker & BLE OBD
     {"CanfdReverseBvmSide", {PERSISTENT, INT, "0"}},
+    {"AutoOvertakeEnabled", {PERSISTENT, BOOL, "0"}},
+    {"AutoOvertakeMinSpeed", {PERSISTENT, INT, "60"}},
+    {"AutoOvertakeSpeedDropPct", {PERSISTENT, INT, "10"}},
+    {"AutoOvertakeMaxDropPct", {PERSISTENT, INT, "30"}},
+    {"AutoOvertakeFastSpeedDiff", {PERSISTENT, INT, "20"}},
+    {"AutoOvertakeSlowTime", {PERSISTENT, INT, "10"}},
+    {"AutoOvertakeCooldown", {PERSISTENT, INT, "30"}},
+    {"AutoOvertakeReturnEnabled", {PERSISTENT, BOOL, "1"}},
 };

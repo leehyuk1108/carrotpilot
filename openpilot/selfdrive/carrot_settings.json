@@ -362,6 +362,14 @@
                 "LaneChangeBsmAbort",
                 "LaneChangeFastCarWarn",
                 "TraversePassNudge",
+                "AutoOvertakeEnabled",
+                "AutoOvertakeReturnEnabled",
+                "AutoOvertakeMinSpeed",
+                "AutoOvertakeSpeedDropPct",
+                "AutoOvertakeMaxDropPct",
+                "AutoOvertakeFastSpeedDiff",
+                "AutoOvertakeSlowTime",
+                "AutoOvertakeCooldown",
                 "BlinkerLatchedTurn",
                 "LaneChangeLeverWait",
                 "AutoBlinkerControl",
@@ -11068,6 +11076,286 @@
           "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
           "en": "Used only on Hyundai, Kia and Genesis cars.",
           "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "AutoOvertakeEnabled",
+      "title": "자동 추월 (좌측 차선변경)",
+      "etitle": "Auto Overtake (Left Lane Change)",
+      "ctitle": "自动超车（向左变道）",
+      "descr": "설정된 최소 크루즈 속도 이상에서 앞차로 인한 감속 비율 조건이 설정 시간 지속되고 좌측 차로가 비전·레이더·후측방 BSM으로 모두 안전 확인되었을 때 좌측으로 자동 추월합니다.\n커브 감속 중에도 커브 목표 속도를 상한으로 추월을 판단하며, 버스전용차로 운영 구간·터널·회전교차로·분기점 접근 시에는 자동으로 추월을 보류합니다. 반대 방향 핸들 토크나 깜빡이 레버 조작 시 즉시 취소됩니다. (현대·기아·제네시스 후측방 BSM·전방 레이더 장착 차량 전용, 기본 꺼짐)",
+      "edescr": "Automatically changes lanes to the left when slowed by a lead beyond the drop ratio and duration while the left lane is verified clear by vision, radar and factory rear BSM. Respects curve speed targets and suspends passing in active bus-only lanes, tunnels, roundabouts and near route junctions. Off by default.",
+      "cdescr": "达到最低巡航速度后，因前车减速达到设定比例并持续设定时间，且左侧车道经视觉、雷达与原车后侧方盲区监测确认安全时自动向左变道超车（默认关闭）。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "AutoOvertakeReturnEnabled",
+      "title": "자동 추월: 하위차선 자동 복귀",
+      "etitle": "Auto Overtake: Return to Right Lane",
+      "ctitle": "自动超车：自动返回右侧车道",
+      "descr": "자동 추월로 좌측 차선변경을 마친 뒤 최소 5초 대기 후 우측 차로가 비전·레이더·BSM 기준 3초 이상 연속 안전하면 우측 차로로 자동 복귀합니다.",
+      "edescr": "After completing an automatic left overtake, waits at least 5 seconds and automatically returns to the right lane once verified clear for 3 continuous seconds.",
+      "cdescr": "自动向左超车完成后，至少等待 5 秒并在右侧车道连续 3 秒确认安全后自动返回右侧车道。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        },
+        {
+          "when": {
+            "param": "AutoOvertakeEnabled",
+            "eq": 0
+          },
+          "ko": "자동 추월(AutoOvertakeEnabled)이 꺼져 있습니다.",
+          "en": "Auto overtake (AutoOvertakeEnabled) is off.",
+          "zh": "自动超车（AutoOvertakeEnabled）已关闭。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "AutoOvertakeMinSpeed",
+      "title": "자동 추월: 최소 크루즈 속도",
+      "etitle": "Auto Overtake: Minimum Cruise Speed",
+      "ctitle": "自动超车：最低巡航速度",
+      "descr": "크루즈 설정 속도가 이 값 이상일 때만 자동 추월 조건을 평가합니다.",
+      "edescr": "Minimum cruise set speed required to evaluate auto overtake.",
+      "cdescr": "巡航设定速度达到此值以上时才评估自动超车条件。",
+      "min": 40,
+      "max": 110,
+      "default": 60,
+      "unit": 5,
+      "display_unit": "speedKph",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        },
+        {
+          "when": {
+            "param": "AutoOvertakeEnabled",
+            "eq": 0
+          },
+          "ko": "자동 추월(AutoOvertakeEnabled)이 꺼져 있습니다.",
+          "en": "Auto overtake (AutoOvertakeEnabled) is off.",
+          "zh": "自动超车（AutoOvertakeEnabled）已关闭。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "AutoOvertakeSpeedDropPct",
+      "title": "자동 추월: 감속 비율",
+      "etitle": "Auto Overtake: Speed Drop Ratio",
+      "ctitle": "自动超车：减速比例",
+      "descr": "앞차로 인해 현재 속도가 목표 크루즈 속도보다 이 비율(%) 이상 낮아지면 자동 추월 타이머를 누적합니다.",
+      "edescr": "Percentage below target cruise speed needed to accumulate the auto-overtake timer.",
+      "cdescr": "因前车导致当前车速低于目标巡航速度达到此比例以上时开始计时。",
+      "min": 5,
+      "max": 30,
+      "default": 10,
+      "unit": 1,
+      "display_unit": "percent",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        },
+        {
+          "when": {
+            "param": "AutoOvertakeEnabled",
+            "eq": 0
+          },
+          "ko": "자동 추월(AutoOvertakeEnabled)이 꺼져 있습니다.",
+          "en": "Auto overtake (AutoOvertakeEnabled) is off.",
+          "zh": "自动超车（AutoOvertakeEnabled）已关闭。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "AutoOvertakeMaxDropPct",
+      "title": "자동 추월: 비활성화 감속 비율",
+      "etitle": "Auto Overtake: Cutoff Speed Drop Ratio",
+      "ctitle": "自动超车：停用减速比例",
+      "descr": "정체 등으로 현재 속도가 크루즈 설정 속도보다 이 비율(%) 이상 낮아지면 새 자동 추월 시작을 보류합니다. 0%로 두면 이 조건만 해제하며 추월 후 복귀에는 영향이 없습니다.",
+      "edescr": "Blocks starting new passes when ego speed drops by this percentage or more below cruise set speed. 0% disables only this cutoff.",
+      "cdescr": "当前车速低于巡航设定速度达到或超过此比例时不开始新的超车（0% 关闭此限制，不影响返回）。",
+      "min": 0,
+      "max": 70,
+      "default": 30,
+      "unit": 5,
+      "display_unit": "percent",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        },
+        {
+          "when": {
+            "param": "AutoOvertakeEnabled",
+            "eq": 0
+          },
+          "ko": "자동 추월(AutoOvertakeEnabled)이 꺼져 있습니다.",
+          "en": "Auto overtake (AutoOvertakeEnabled) is off.",
+          "zh": "自动超车（AutoOvertakeEnabled）已关闭。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "AutoOvertakeFastSpeedDiff",
+      "title": "자동 추월: 선제 추월 속도차",
+      "etitle": "Auto Overtake: Early Pass Speed Difference",
+      "ctitle": "自动超车：提前超车速度差",
+      "descr": "고속도로·자동차전용도로에서 전방 레이더 앞차(25~130m)가 크루즈 목표 속도보다 이 값 이상 느릴 때 0.8초 확인 및 좌측 비전·레이더 안전 확인 후 감속 전에 바로 추월합니다 (0이면 사용 안 함).",
+      "edescr": "On controlled-access highways, overtakes early without waiting to slow down when a radar-confirmed lead (25-130 m ahead) is slower than target speed by at least this value for 0.8 s and the left lane is clear (0 = off).",
+      "cdescr": "在高速/快速路上，当前方 25~130m 雷达确认前车比目标速度慢达此值以上持续 0.8 秒且左侧安全时，不等减速直接提前超车（0=关闭）。",
+      "min": 0,
+      "max": 50,
+      "default": 20,
+      "unit": 5,
+      "display_unit": "speedKph",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        },
+        {
+          "when": {
+            "param": "AutoOvertakeEnabled",
+            "eq": 0
+          },
+          "ko": "자동 추월(AutoOvertakeEnabled)이 꺼져 있습니다.",
+          "en": "Auto overtake (AutoOvertakeEnabled) is off.",
+          "zh": "自动超车（AutoOvertakeEnabled）已关闭。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "AutoOvertakeSlowTime",
+      "title": "자동 추월: 저속 지속 시간",
+      "etitle": "Auto Overtake: Slow Duration",
+      "ctitle": "自动超车：低速持续时间",
+      "descr": "앞차로 인한 감속 상태가 이 시간 동안 지속되면 자동 추월을 요청합니다.",
+      "edescr": "Seconds of sustained speed drop behind a lead required before requesting an automatic overtake.",
+      "cdescr": "因前车减速持续达到此时间后请求自动超车。",
+      "min": 3,
+      "max": 30,
+      "default": 10,
+      "unit": 1,
+      "display_unit": "timeSec",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        },
+        {
+          "when": {
+            "param": "AutoOvertakeEnabled",
+            "eq": 0
+          },
+          "ko": "자동 추월(AutoOvertakeEnabled)이 꺼져 있습니다.",
+          "en": "Auto overtake (AutoOvertakeEnabled) is off.",
+          "zh": "自动超车（AutoOvertakeEnabled）已关闭。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "AutoOvertakeCooldown",
+      "title": "자동 추월: 재시도 대기시간",
+      "etitle": "Auto Overtake: Cooldown Time",
+      "ctitle": "自动超车：冷却等待时间",
+      "descr": "자동 추월·복귀가 끝나거나 운전자가 취소한 뒤 다음 자동 추월까지 기다리는 최소 대기 시간입니다.",
+      "edescr": "Minimum cooldown wait after an automatic pass, return or driver cancellation before starting another automatic overtake.",
+      "cdescr": "自动超车、返回或驾驶员取消后再次触发自动超车前的最短等待时间。",
+      "min": 5,
+      "max": 120,
+      "default": 30,
+      "unit": 5,
+      "display_unit": "timeSec",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        },
+        {
+          "when": {
+            "param": "AutoOvertakeEnabled",
+            "eq": 0
+          },
+          "ko": "자동 추월(AutoOvertakeEnabled)이 꺼져 있습니다.",
+          "en": "Auto overtake (AutoOvertakeEnabled) is off.",
+          "zh": "自动超车（AutoOvertakeEnabled）已关闭。"
         }
       ]
     }

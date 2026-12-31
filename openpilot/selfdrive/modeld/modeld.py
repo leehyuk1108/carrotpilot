@@ -12,6 +12,7 @@ from openpilot.cereal import car, log
 from openpilot.cereal.messaging import PubMaster, SubMaster
 from msgq.visionipc import VisionIpcClient, VisionStreamType, VisionBuf
 from opendbc.car.car_helpers import get_demo_car_params
+from opendbc.car.drive_profiles import has_hyundai_auto_overtake_support
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.modeld.egpu_events import log_event
 from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
@@ -743,7 +744,7 @@ def main(demo=False):
   fixed_long_delay = bolt_acc_pedal_long_actuator_delay(CP) is not None
   prev_action = log.ModelDataV2.Action()
 
-  DH = DesireHelper()
+  DH = DesireHelper(has_rear_bsm=has_hyundai_auto_overtake_support(CP))
   DH.boundary_indicator_supported = (CP.brand == 'hyundai' and not CP.passive)
   DH.pass_nudge = PassNudge.for_car(CP, sm, params)
   DH.right_ahead.sensors = CP.enableBsm and not CP.radarUnavailable
@@ -761,9 +762,12 @@ def main(demo=False):
   io = ControlIO()
   DH.params = Tuning(io, DH.params, interval=1., raw=('LaneChangeMinSpeed',), floats=('LaneChangeDelay',),
                      ints=('LaneChangeNeedTorque', 'LaneChangeBsd', 'LaneLineCheck', 'BlinkerLatchedTurn', 'AutoTurnControl',
-                           'AutoTurnControlRightLaneChange', 'AutoBlinkerControl'),
+                           'AutoTurnControlRightLaneChange', 'AutoBlinkerControl',
+                           'AutoOvertakeMinSpeed', 'AutoOvertakeSpeedDropPct', 'AutoOvertakeMaxDropPct',
+                           'AutoOvertakeFastSpeedDiff', 'AutoOvertakeSlowTime', 'AutoOvertakeCooldown'),
                      bools=('LaneChangeLeverWait', 'LaneChangeBsmAbort', 'ObdControl', 'ObdTurnSignalHold',
-                            'ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator'))
+                            'ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator',
+                            'AutoOvertakeEnabled', 'AutoOvertakeReturnEnabled', 'VNaviJunctionAssist'))
   params = Tuning(io, params, interval=1., floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'CameraYawTrimDeg'),
                   live_floats=('VEgoStopping',))   # get_stopping_speed() writes it back when it is out of range
   io.start()
