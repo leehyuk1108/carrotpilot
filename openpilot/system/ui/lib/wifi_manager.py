@@ -219,6 +219,11 @@ class WifiManager:
       self._init_wifi_state()
 
       self._tethering_password = self._get_tethering_password()
+      if Params is not None:
+        hotspot_on_boot = Params().get_bool("HotspotOnBoot")
+        self._set_tethering_persisted(hotspot_on_boot)
+        if hotspot_on_boot and not self.is_tethering_active():
+          self.activate_connection(self._tethering_ssid, block=True)
       cloudlog.debug("WifiManager initialized")
 
     threading.Thread(target=worker, daemon=True).start()
@@ -631,6 +636,8 @@ class WifiManager:
     self._set_connecting(ssid)
 
     def worker():
+      if ssid != self._tethering_ssid:
+        self._set_tethering_persisted(False)
       # Clear all connections that may already exist to the network we are connecting to
       self.forget_connection(ssid, block=True)
 
@@ -698,6 +705,8 @@ class WifiManager:
     self._set_connecting(ssid)
 
     def worker():
+      if ssid != self._tethering_ssid:
+        self._set_tethering_persisted(False)
       conn_path = self._connections.get(ssid, None)
       if conn_path is None or self._wifi_device is None:
         cloudlog.warning(f"Failed to activate connection for {ssid}: conn_path={conn_path}, wifi_device={self._wifi_device}")
@@ -796,8 +805,31 @@ class WifiManager:
   def set_ipv4_forward(self, enabled: bool):
     self._ipv4_forward = enabled
 
+  def _set_tethering_persisted(self, enabled: bool):
+    if Params is not None:
+      Params().put_bool("HotspotOnBoot", enabled)
+
+    conn_path = self._connections.get(self._tethering_ssid, None)
+    if conn_path is None:
+      return
+
+    settings = self._get_connection_settings(conn_path)
+    if len(settings) == 0:
+      return
+
+    settings['connection']['autoconnect'] = ('b', enabled)
+    settings['connection']['autoconnect-priority'] = ('i', 100 if enabled else 0)
+    if self._tethering_password and '802-11-wireless-security' in settings:
+      settings['802-11-wireless-security']['psk'] = ('s', self._tethering_password)
+
+    conn_addr = DBusAddress(conn_path, bus_name=NM, interface=NM_CONNECTION_IFACE)
+    reply = self._router_main.send_and_get_reply(new_method_call(conn_addr, 'Update', 'a{sa{sv}}', (settings,)))
+    if reply.header.message_type == MessageType.error:
+      cloudlog.warning(f'Failed to update tethering autoconnect={enabled}: {reply}')
+
   def set_tethering_active(self, active: bool):
     def worker():
+      self._set_tethering_persisted(active)
       if active:
         self.activate_connection(self._tethering_ssid, block=True)
 
