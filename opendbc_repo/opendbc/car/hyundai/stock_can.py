@@ -24,7 +24,7 @@ _BODY = {
   0x413: ("LEFT_LAMP", "LEFT_LAMP_ALT", "RIGHT_LAMP", "RIGHT_LAMP_ALT"),
   0x41C: ("LIGHT_LEVEL", "IS_DARK"),
 }
-_NAV = (0x4B9, 0x4BA, 0x4BE, 0x4BF, 0x4DC)
+_NAV = (0x4B9, 0x4BA, 0x4BE, 0x4BF, 0x4C1, 0x4DC)
 # The source uses a single-precision scale before multiplying and storing Float32.
 _RADIUS_SCALE = unpack("f", pack("f", 3.8))[0]
 _MAX_SAMPLES = 64
@@ -41,7 +41,7 @@ def _sample(ts, address, data, values):
     return (int.from_bytes(data, "little") >> shift) & mask
 
   row = {"receivedMonoTime": ts, "address": address}
-  if address == 0x4B9:
+  if address in (0x4B9, 0x4C1):
     header = field("BYTE_1", 0, 255) | (field("BYTE_2", 8, 255) << 8) | (field("BYTE_3", 16, 255) << 16)
     path, offset = (header >> 13) & 63, header & 8191
     row.update(routeState=header >> 22, roadForm=field("SEGMENT_FOW", 32, 15), laneCountRaw=field("SEGMENT_LANE_COUNT", 36, 15))

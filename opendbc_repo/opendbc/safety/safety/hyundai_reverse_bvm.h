@@ -17,15 +17,21 @@ typedef struct {
 static HyundaiReverseBvm hyundai_bvm;
 
 static void hyundai_bvm_rx(const CANPacket_t *pkt, uint32_t now) {
-  if (GET_ADDR(pkt) == 0x45) {
-    bool reverse = !pkt->extended && (GET_LEN(pkt) == 24U) && ((GET_BYTE(pkt, 5) & 0x70U) == 0x70U);
+  int addr = GET_ADDR(pkt);
+  if ((addr == 0x45) || (addr == 0x40)) {
+    bool reverse = false;
+    if (addr == 0x45) {
+      reverse = !pkt->extended && (GET_LEN(pkt) == 24U) && ((GET_BYTE(pkt, 5) & 0x70U) == 0x70U);
+    } else {
+      reverse = !pkt->extended && (GET_LEN(pkt) == 32U) && ((GET_BYTE(pkt, 4) & 0x07U) == 0x07U);
+    }
     if (!reverse || !hyundai_bvm.reverse || (get_ts_elapsed(now, hyundai_bvm.gear_us) > 50000U)) {
       hyundai_bvm.reverse_us = now;
       hyundai_bvm.pending = false;
     }
     hyundai_bvm.gear_us = now;
     hyundai_bvm.reverse = reverse;
-  } else if (GET_ADDR(pkt) == 0x400) {
+  } else if (addr == 0x400) {
     bool idle = !pkt->extended && (GET_LEN(pkt) == 8U) && (GET_BYTES(pkt, 0, 4) == 0U) && (GET_BYTES(pkt, 4, 4) == 0U);
     uint32_t elapsed = get_ts_elapsed(now, hyundai_bvm.idle_us);
     hyundai_bvm.pending = idle && hyundai_bvm.idle && (elapsed >= 150000U) && (elapsed <= 250000U);

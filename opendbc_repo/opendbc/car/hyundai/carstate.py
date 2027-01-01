@@ -118,7 +118,7 @@ VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_DISTANCE_M = 100.0
 # The new maneuver icon can arrive 15–76 ms before its distance in recorded CarPlay TMap frames.
 VEHICLE_NAVI_TBT_CARPLAY_TRANSITION_CONFIRM_NS = 150_000_000
 VEHICLE_NAVI_TBT_INACTIVE_TYPES = (0x00, 0x02, 0x03, 0x08, 0x09)
-VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES = (0x60, 0x69)
+VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES = (0x60, 0x61, 0x68, 0x69, 0x6B)
 VEHICLE_NAVI_ROUNDABOUT_LINK_CLASS = 6
 VEHICLE_NAVI_ROUNDABOUT_ENTRY_MAX_M = 35.0
 VEHICLE_NAVI_ROUNDABOUT_EXIT_MAX_M = 60.0
@@ -418,11 +418,12 @@ class CarState(CarStateBase):
     self.ccnc_signs_prev, self.roundabout_frames = 0, 0
     self.tunnel_notice_frames, self.tunnel_banned = 0, False
     self.motorway_frames = 0
-    self.roundabout_hold_enabled = True
-    self.tunnel_hold_enabled = True
+    self.roundabout_hold_enabled = False
+    self.tunnel_hold_enabled = False
     self.canfd_wrapped_navi = CP.carFingerprint == CAR.KIA_PV5
     self.canfd_ev4_navi = CP.carFingerprint == CAR.KIA_EV4
-    self.gv80_navi = CP.carFingerprint == CAR.GENESIS_GV80
+    self.gv80_navi = CP.carFingerprint in (CAR.GENESIS_GV80, CAR.KIA_K8_HEV_1ST_GEN)
+    self.canfd_toll_fallback = CP.carFingerprint in (CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE, CAR.KIA_K8_HEV_1ST_GEN, CAR.KIA_K8_HEV_PE)
     self.vehicleNaviTbtTurnEvents = []
     self.vehicleNaviLaneHorizon = []
     self.vehicleNaviGv80ForkEvents = []
@@ -584,6 +585,8 @@ class CarState(CarStateBase):
     self.vehicleSpeedCameraDistanceTime = self._vehicle_speed_camera_distance_time(distance_time_tenths)
     self.vehicleNaviCanControl = self._vehicle_navi_can_control_mode(self.op_params.get_int("VehicleNaviCanControl"))
     self.vehicleNaviSchoolZoneControl = self.op_params.get_bool("VehicleNaviSchoolZoneControl")
+    self.roundabout_hold_enabled = self._read_op_bool("RoundaboutLaneChangeHold", False)
+    self.tunnel_hold_enabled = self._read_op_bool("TunnelLaneChangeHold", False)
     self.vehicleSpeedCameraParamsCounter = 0
     self.vehicleNaviEvents = []
     self.ev4DeferredBumps = []
@@ -1194,6 +1197,8 @@ class CarState(CarStateBase):
       self.vehicleNaviSchoolZoneControl = vehicle_navi_school_zone_control
       if not vehicle_navi_school_zone_control:
         self._clear_vehicle_navi_school_zone()
+    self.roundabout_hold_enabled = self._read_op_bool("RoundaboutLaneChangeHold", False)
+    self.tunnel_hold_enabled = self._read_op_bool("TunnelLaneChangeHold", False)
     self._read_vehicle_navi_curve_params()
     self._read_speedcam_params()
     return changed
@@ -2024,12 +2029,14 @@ class CarState(CarStateBase):
     self.vehicleNaviTbtTurnEvents.clear()
     self.vehicleNaviGv80TollgateTarget = None
 
-  def _update_gv80_navi_match_output(self, ret, link_class, hda_fresh):
-    if not getattr(self, "gv80_navi", False):
+  def _update_gv80_navi_match_output(self, ret, link_class, hda_fresh, *, tbt_pending=False):
+    is_gv80_navi = bool(getattr(self, "gv80_navi", False))
+    if not is_gv80_navi and not getattr(self, "canfd_toll_fallback", False):
       return
-    self.vehicleNaviTbtTurnEvents = [
-      ev for ev in self.vehicleNaviTbtTurnEvents if ev["target"] >= self.totalDistance
-    ]
+    if is_gv80_navi:
+      self.vehicleNaviTbtTurnEvents = [
+        ev for ev in self.vehicleNaviTbtTurnEvents if ev["target"] >= self.totalDistance
+      ]
     if hda_fresh and self.hda_info_4a3 is not None and int(self.hda_info_4a3.get("TollExist", 0)) > 0:
       cooldown_until = getattr(self, "vehicleNaviGv80TollCooldownUntil", None)
       if cooldown_until is None or self.totalDistance >= cooldown_until:
@@ -2042,13 +2049,25 @@ class CarState(CarStateBase):
       self.vehicleNaviGv80TollgateTarget = None
       self.vehicleNaviGv80TollCooldownUntil = self.totalDistance + VEHICLE_NAVI_GV80_TOLL_EXIST_COOLDOWN
 
-    lanes = self._gv80_current_road_lanes()
-    if lanes > 0:
-      if getattr(ret, "vehicleNaviMappedLaneCount", 0) == 0:
-        ret.vehicleNaviMappedLaneCount = lanes
-      if getattr(ret, "vehicleNaviLaneCount", 0) == 0:
-        ret.vehicleNaviLaneCount = lanes
-    if getattr(ret, "vehicleNaviTurnInfo", -1) >= 0 or getattr(ret, "vehicleNaviTurnSource", 0) == 1:
+    if is_gv80_navi:
+      lanes = self._gv80_current_road_lanes()
+      if lanes > 0:
+        if getattr(ret, "vehicleNaviMappedLaneCount", 0) == 0:
+          ret.vehicleNaviMappedLaneCount = lanes
+        if getattr(ret, "vehicleNaviLaneCount", 0) == 0:
+          ret.vehicleNaviLaneCount = lanes
+    if getattr(ret, "vehicleNaviTurnInfo", -1) >= 0 or tbt_pending:
+      return
+    tbt_owns_turns = getattr(ret, "vehicleNaviTurnSource", 0) == 1
+    tbt_has_icon = getattr(ret, "vehicleNaviTurnDisplayType", 0) != 0
+    if not is_gv80_navi or tbt_owns_turns:
+      if not tbt_has_icon:
+        tg_dist_only = (self.vehicleNaviGv80TollgateTarget - self.totalDistance
+                        if self.vehicleNaviGv80TollgateTarget is not None else None)
+        if tg_dist_only is not None and 0.0 <= tg_dist_only <= 1000.0:
+          ret.vehicleNaviTurnInfo = 6
+          ret.vehicleNaviTurnDistance = float(max(0.0, tg_dist_only))
+          ret.vehicleNaviAvailable = True
       return
 
     best_turn = None
@@ -3333,10 +3352,20 @@ class CarState(CarStateBase):
     if hasattr(ret, "steeringAngleDeg"):
       if not hasattr(self, "vehicleNaviGv80SteerHistory"):
         self.vehicleNaviGv80SteerHistory = deque(maxlen=VEHICLE_NAVI_GV80_RESET_STEER_WINDOW_FRAMES)
-      self.vehicleNaviGv80SteerHistory.append(abs(float(ret.steeringAngleDeg)))
-    if not hasattr(self, "vehicleNaviGv80YawDeltaHistory"):
+      steer_deg = float(ret.steeringAngleDeg)
+      self.vehicleNaviGv80SteerHistory.append(abs(steer_deg))
+      if not hasattr(self, "vehicleNaviGv80YawDeltaHistory"):
+        self.vehicleNaviGv80YawDeltaHistory = deque(maxlen=VEHICLE_NAVI_GV80_RESET_STEER_WINDOW_FRAMES)
+      v_ego_now = max(0.0, float(getattr(ret, "vEgo", 0.0) or 0.0))
+      steer_ratio = max(8.0, float(getattr(self.CP, "steerRatio", 15.0))) if hasattr(self, "CP") else 15.0
+      wheelbase = max(2.0, float(getattr(self.CP, "wheelbase", 2.95))) if hasattr(self, "CP") else 2.95
+      wheel_rad = math.radians(steer_deg / steer_ratio)
+      yaw_step_deg = math.degrees((v_ego_now * math.tan(wheel_rad) / wheelbase) * DT_CTRL) if v_ego_now > 0.3 else (
+        float(getattr(ret, "yawRate", 0.0) or 0.0) * DT_CTRL * 57.2957795
+      )
+      self.vehicleNaviGv80YawDeltaHistory.append(yaw_step_deg)
+    elif not hasattr(self, "vehicleNaviGv80YawDeltaHistory"):
       self.vehicleNaviGv80YawDeltaHistory = deque(maxlen=VEHICLE_NAVI_GV80_RESET_STEER_WINDOW_FRAMES)
-    self.vehicleNaviGv80YawDeltaHistory.append(float(getattr(ret, "yawRate", 0.0) or 0.0) * 0.01 * 57.2957795)
     ret.vehicleNaviCurveDistance = 0.0
     ret.vehicleNaviCurveSpeed = 0.0
     ret.vehicleNaviCurveCurvature = 0.0
@@ -3619,7 +3648,7 @@ class CarState(CarStateBase):
     self._consume_vehicle_navi_proshort(cp)
     self._consume_vehicle_navi_ramp_and_stub(cp)
     tbt_pending = self._update_vehicle_navi_tbt(cp, ret, link_class)
-    self._update_gv80_navi_match_output(ret, link_class, hda_fresh)
+    self._update_gv80_navi_match_output(ret, link_class, hda_fresh, tbt_pending=tbt_pending)
     if (getattr(getattr(self, "CP", None), "carFingerprint", None) not in HKG_EXCLUDED_FINGERPRINTS and
         not alt_navi_arch and not getattr(self, "gv80_navi", False) and
         not self.canfd_ev4_navi and
@@ -4057,7 +4086,7 @@ class CarState(CarStateBase):
         bsm_info = self.cp_bsm.vl["BLINDSPOTS_REAR_CORNERS"]
         left_bsm = bsm_info["FL_INDICATOR"] + bsm_info["INDICATOR_LEFT_TWO"] + bsm_info["INDICATOR_LEFT_FOUR"]
         right_bsm = bsm_info["FR_INDICATOR"] + bsm_info["INDICATOR_RIGHT_TWO"] + bsm_info["INDICATOR_RIGHT_FOUR"]
-        if self.CP.carFingerprint in (CAR.KIA_EV4, CAR.GENESIS_GV80):
+        if self.CP.carFingerprint in (CAR.KIA_EV4, CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE, CAR.KIA_K8_HEV_1ST_GEN, CAR.KIA_K8_HEV_PE):
           left_bsm += bsm_info.get("INDICATOR_LEFT_THREE", 0) + bsm_info.get("WARNING_LEFT_STAGE2", 0)
           right_bsm += bsm_info.get("INDICATOR_RIGHT_THREE", 0) + bsm_info.get("WARNING_RIGHT_STAGE2", 0)
         ret.leftBlindspot = left_bsm > 0
@@ -4124,7 +4153,7 @@ class CarState(CarStateBase):
     if self.CP.enableBsm:
       ret.tbtRearInputsAvailable, ret.tbtRightRearBlocked = tbt_bsd_inputs(
         self.cp_bsm, now, self.cp_bsm_front,
-        ev4_extended=self.CP.carFingerprint in (CAR.KIA_EV4, CAR.GENESIS_GV80))
+        ev4_extended=self.CP.carFingerprint in (CAR.KIA_EV4, CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE, CAR.KIA_K8_HEV_1ST_GEN, CAR.KIA_K8_HEV_PE))
       if ret.tbtRearInputsAvailable and self.adrv_0x161 is not None and self.CP.carFingerprint not in HKG_EXCLUDED_FINGERPRINTS:
         ret.tbtRightRearBlocked |= bool(self.adrv_0x161.get("BCA_RIGHT", 0) > 0)
 
@@ -4374,7 +4403,7 @@ class CarState(CarStateBase):
     nav_addresses = (0x09A, 0x099, 0x363, 0x364) if ev4_navi or wrapped_navi else (0x4BF, 0x4B9, 0x4B4, 0x4A3)
     if fork is not None:
       nav_addresses += (fork.alternate,)
-    if CP.carFingerprint == CAR.GENESIS_GV80 and not (ev4_navi or wrapped_navi):
+    if CP.carFingerprint in (CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE, CAR.KIA_K8_HEV_1ST_GEN, CAR.KIA_K8_HEV_PE) and not (ev4_navi or wrapped_navi):
       nav_addresses += (0x4B5,)
     if CP.carFingerprint == CAR.GENESIS_GV80_PE:
       nav_addresses += (0x4DC,)
@@ -4400,7 +4429,7 @@ class CarState(CarStateBase):
       if radar is not None:
         parsers[Bus.radar] = radar
         self.gv80_radar = Gv80CornerRadar()
-    if self is not None and CP.carFingerprint == CAR.KIA_K8_HEV_PE:
+    if self is not None and CP.carFingerprint in (CAR.KIA_K8_HEV_PE, CAR.KIA_K8_HEV_1ST_GEN, CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE):
       self.stock_can = StockCan(parsers[Bus.pt], parsers[Bus.cam], parsers[Bus.alt])
     if not (ev4_navi or wrapped_navi):
       navi_parser = CANParser(CANFD_NAVI_TBT_DBC, [(CANFD_NAVI_TBT_MSG, math.nan)], CAN.ECAN)

@@ -1091,6 +1091,35 @@ struct ModelDataV2 {
 
   lateralPlannerSolutionDEPRECATED @25: Deprecated.LateralPlannerSolution;
 
+  turnGuide @27 :TurnGuide;
+  hiPassGuide @28 :HiPassGuide;
+
+  struct HiPassGuide {
+    mode @0 :UInt8;          # 0 off, 1 observe, 2 opt-in attenuation
+    distance @1 :UInt16;     # metres to toll gate, carrotMan turn 6
+    matches @2 :UInt8;       # consecutive single blue stripes
+    anchored @3 :Bool;       # acquired between reliable ego lane lines
+    support @4 :UInt8;       # consecutive weak-lane frames with consistent path divergence
+    centerY @5 :Float32;     # metres right at 8 m, valid with matches
+    pathError @6 :Float32;   # model path minus stripe at 8 m
+    diagnostic @7 :UInt8;    # 1 input/override, 2 lost/ambiguous, 3 unanchored, 4 tracking, 5 supported
+  }
+
+  struct TurnGuide {
+    mode @0 :UInt8;         # 0 off, 1 observe only, 2 bounded assistance
+    phase @1 :UInt8;        # 0 idle, 1 stopped, 2 following, 3 connected to exit
+    entryLane @2 :UInt8;    # one-based from the left, frozen on approach
+    entryCount @3 :UInt8;
+    color @4 :UInt8;        # 0 unknown, 1 green, 2 pink
+    matches @5 :UInt8;      # consecutive matches of the entrance marking
+    exitPair @6 :UInt8;     # 1 left, 2 ego, 3 right pair of laneLines, 0 unconfirmed
+    centerY @7 :Float32;    # matched guide at 8 m, metres right, valid with matches
+    pathError @8 :Float32;  # guide centre minus model path at 8 m
+    curvature @9 :Float32;  # 1/m, negative left. Zero unless all observation gates pass.
+    support @10 :UInt8;     # consecutive frames with evidence of excess turn-in
+    diagnostic @11 :UInt8;
+  }
+
   struct LeadDataV2 {
     prob @0 :Float32; # probability that car is your lead at time t
     t @1 :Float32;

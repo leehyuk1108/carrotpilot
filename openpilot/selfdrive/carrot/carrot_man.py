@@ -34,6 +34,7 @@ from openpilot.common.constants import CV
 
 from openpilot.selfdrive.carrot.carrot_serv import CarrotServ, NAVI_SOURCE_NETWORK, NAVI_SOURCE_NAVDY, NAVI_SOURCE_BLUETOOTH
 from openpilot.selfdrive.carrot.curve_speed import VisionCurveSpeed, curve_speed
+from openpilot.selfdrive.carrot.speed_calib import GpsSpeedCalib
 from openpilot.selfdrive.carrot.route_preview_speed import FrozenPreviewGuard, RoutePreviewCurveSpeed, RouteSpeedMap
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.carrot.server.services.web_settings import read_web_settings
@@ -314,6 +315,7 @@ class CarrotMan:
     self.pm = messaging.PubMaster(['carrotMan', "navRoute", "navInstructionCarrot"])
 
     self.carrot_serv = CarrotServ()
+    self.speed_calib = GpsSpeedCalib(self.params)
     if not self.carrot_serv.accepts_navigation(NAVI_SOURCE_NETWORK):
       for key in ("TrafficLight", NAVI_DEBUG_PARAM, NAVI_IMAGE_PARAM):
         self.params_memory.remove(key)
@@ -417,6 +419,7 @@ class CarrotMan:
                                     route_preview_speed=route_preview_speed,
                                     route_preview_target=self.route_preview_display_target,
                                     route_preview_curve=self.route_preview_map.number)
+        self.speed_calib.update(self.sm, self.gps_location_service)
 
         now = time.monotonic()
         if now >= next_broadcast_time:
@@ -2278,14 +2281,17 @@ def main():
   threading.Thread(target=carrot_man.carrot_navi_thread, daemon=True).start()
   threading.Thread(target=carrot_man.carrot_navi_http_thread, daemon=True).start()
 
-  while True:
-    try:
-      carrot_man.carrot_man_thread()
-    except Exception as e:
-      print(f"carrot_man error...: {e}")
-      traceback.print_exc()
-      queue_carrot_exception_tmux_send("carrot_man_thread")
-      time.sleep(10)
+  try:
+    while True:
+      try:
+        carrot_man.carrot_man_thread()
+      except Exception as e:
+        print(f"carrot_man error...: {e}")
+        traceback.print_exc()
+        queue_carrot_exception_tmux_send("carrot_man_thread")
+        time.sleep(10)
+  finally:
+    carrot_man.speed_calib.finish()
 
 
 if __name__ == "__main__":

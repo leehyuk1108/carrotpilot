@@ -556,6 +556,16 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"VNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},
     {"ObdBleAddress", {PERSISTENT, STRING}},  // BLE ELM327 the user picked on the ssikssik Web Bluetooth page (obdd connects only to it); empty = none
     {"CanfdBlinkerKickModelMode", {PERSISTENT, INT, "0"}},
+    {"TunnelLaneChangeHold", {PERSISTENT, BOOL, "0"}},
+    {"RoundaboutLaneChangeHold", {PERSISTENT, BOOL, "0"}},
+    {"GpsSpeedCalib", {PERSISTENT, BOOL, "0"}},
+    {"GpsSpeedRatio", {PERSISTENT, FLOAT, "0.0"}},
+    {"GpsSpeedRatioWeight", {PERSISTENT, FLOAT, "0.0"}},
+    {"GpsSpeedHist", {PERSISTENT, JSON}},
+    {"CenterlineReturnGuard", {PERSISTENT, BOOL, "0"}},
+    {"WideTurnGuide", {PERSISTENT, INT, "0"}},
+    {"HiPassGuide", {PERSISTENT, INT, "0"}},
+    {"ShowPathEnd", {PERSISTENT, INT, "0"}},
 
     // [WIP-FD] HKG CAN-FD & External Blinker & BLE OBD
     {"CanfdReverseBvmSide", {PERSISTENT, INT, "0"}},

@@ -37,6 +37,8 @@ from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_s
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate, lateral_vehicle_parameters
 from openpilot.selfdrive.controls.lib.eps_fault_hold import EpsTemporaryFaultHold
 from openpilot.selfdrive.controls.lib import parallax
+from openpilot.selfdrive.controls.lib.hipass_guide import hipass_target
+from openpilot.selfdrive.controls.lib.turn_guide import guide_target
 from openpilot.selfdrive.controls.lib.upstream_long import uses_upstream_long
 
 
@@ -142,7 +144,16 @@ class Controls:
     # held (gm_curve_hold.py, Traverse only: the car that publishes the camera's lane curvature), GmCurveHold, 1 Hz
     self.gm_curve_hold = GmCurveHold()
     self.gm_curve_hold_enabled = self.read_gm_curve_hold()
+    self.wide_turn_guide_mode = self._read_guide_mode("WideTurnGuide")
+    self.hipass_guide_mode = self._read_guide_mode("HiPassGuide")
     self.carrot_controls = CarrotControls(self.CP)
+
+  def _read_guide_mode(self, key: str) -> int:
+    try:
+      val = self.params.get(key)
+      return int(val) if val is not None else 0
+    except Exception:
+      return 0
 
   def read_lat_accel_limit(self) -> float:
     # Params.get casts in Python (a corrupt value becomes None); get_int's native std::stoi would abort on one
@@ -177,6 +188,8 @@ class Controls:
       self.lat_jerk_limit = self.read_lat_jerk_limit()
       self.clamp_settings = self.read_clamp_settings()
       self.gm_curve_hold_enabled = self.read_gm_curve_hold()
+      self.wide_turn_guide_mode = self._read_guide_mode("WideTurnGuide")
+      self.hipass_guide_mode = self._read_guide_mode("HiPassGuide")
       self.parallax_steering.where = parallax.read_where(self.params)
     # a changed setting moves the limit gradually, so lowering it in a curve does not cut the request at once
     step = LAT_ACCEL_LIMIT_RATE * DT_CTRL
@@ -312,10 +325,21 @@ class Controls:
     now = time.monotonic()
     parallax_action = parallax.request(self.sm, CS, CC.longActive, now)
     parallax_steers = self.parallax_steering.select(now, CS, model_v2.meta, parallax_action, CC.latActive, parallax.line_beside(self.sm, now))
+    now_boot_ns = lane_boottime_ns()
+    guide = (CC.latActive and self.wide_turn_guide_mode == 2
+             and hasattr(model_v2, "turnGuide") and model_v2.turnGuide.mode == 2
+             and self.sm.all_checks(['carState', 'modelV2'])
+             and 0 <= now_boot_ns - self.sm.logMonoTime['carState'] < 150_000_000)
+    hipass = (CC.latActive and self.hipass_guide_mode == 2
+              and hasattr(model_v2, "hiPassGuide") and model_v2.hiPassGuide.mode == 2)
     if not CC.latActive:
       new_desired_curvature = self.curvature
     elif parallax_steers:
       new_desired_curvature = self.parallax_steering.curvature(CS, model_v2.meta, parallax_action, self.desired_curvature, DT_CTRL)
+      if guide:
+        new_desired_curvature = guide_target(new_desired_curvature, model_v2, CS, now_boot_ns, self.params, mode=self.wide_turn_guide_mode)
+      elif hipass:
+        new_desired_curvature = hipass_target(new_desired_curvature, model_v2, CS, self.sm, now_boot_ns, self.params, mode=self.hipass_guide_mode)
     elif self.is_vw_meb:
       # VW MEB(ID.4/ID.5): 기본은 레인리스(raw 모델곡률 = infiniteCable2 동일).
       # carrot 횡플래너가 레인모드 활성(lat_plan.useLaneLines, UseLaneLineSpeed>0 & 차선감지)일 때만
@@ -326,6 +350,10 @@ class Controls:
         new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
       else:
         new_desired_curvature = float(model_v2.action.desiredCurvature)  # raw 모델곡률 (if2 기본과 동일)
+        if guide:
+          new_desired_curvature = guide_target(new_desired_curvature, model_v2, CS, now_boot_ns, self.params, mode=self.wide_turn_guide_mode)
+        elif hipass:
+          new_desired_curvature = hipass_target(new_desired_curvature, model_v2, CS, self.sm, now_boot_ns, self.params, mode=self.hipass_guide_mode)
     elif self.lanefull_mode_enabled:
       if len(lat_plan.curvatures) == 0:
         new_desired_curvature = self.curvature
@@ -342,6 +370,11 @@ class Controls:
       clamp_kappa = self.clamp_steer.update(model_v2, CS.vEgo, clamp_lane_changing, self.clamp_settings, usable=model_ok)
       self.clamp_steer_ran = True
       target_curvature = model_v2.action.desiredCurvature + clamp_kappa
+      if not clamp_kappa:
+        if guide:
+          target_curvature = guide_target(target_curvature, model_v2, CS, now_boot_ns, self.params, mode=self.wide_turn_guide_mode)
+        elif hipass:
+          target_curvature = hipass_target(target_curvature, model_v2, CS, self.sm, now_boot_ns, self.params, mode=self.hipass_guide_mode)
       if self.straight_stop is not None:
         if (model_ok and not clamp_lane_changing and not clamp_kappa and not self.clamp_steer.demand
             and not CC.leftBlinker and not CC.rightBlinker):

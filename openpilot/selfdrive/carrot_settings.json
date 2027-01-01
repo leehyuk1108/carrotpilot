@@ -376,7 +376,10 @@
                 "ManualLaneChangeIndicator",
                 "ManualTurnIndicator",
                 "ModelDesireIndicator",
-                "ModelPathIndicator"
+                "ModelPathIndicator",
+                "TunnelLaneChangeHold",
+                "RoundaboutLaneChangeHold",
+                "CenterlineReturnGuard"
               ]
             },
             {
@@ -390,7 +393,9 @@
                 "AutoTurnControlTurnEnd",
                 "AutoTurnMapChange",
                 "UseHiPass",
-                "AutoTurnControlRightLaneChange"
+                "AutoTurnControlRightLaneChange",
+                "WideTurnGuide",
+                "HiPassGuide"
               ]
             }
           ]
@@ -464,7 +469,8 @@
                 "AutoNaviSpeedDecelRate",
                 "AutoNaviSpeedCtrlEnd",
                 "AutoNaviCameraPassHoldTime",
-                "AutoNaviRearCameraHoldDistance"
+                "AutoNaviRearCameraHoldDistance",
+                "GpsSpeedCalib"
               ]
             },
             {
@@ -11376,6 +11382,172 @@
           "zh": "自动超车（AutoOvertakeEnabled）已关闭。"
         }
       ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "TunnelLaneChangeHold",
+      "title": "터널 자동 차로변경 보류",
+      "etitle": "Hold Auto Lane Change in Tunnels",
+      "ctitle": "隧道内暂停自动变道",
+      "descr": "순정 내비 터널 차로변경 금지 구간에서 자동 추월·복귀 등 자동 차로변경을 보류합니다 (터널 진출 시 즉시 해제).",
+      "edescr": "Holds automatic lane changes inside no-lane-change tunnel sections reported by stock navigation.",
+      "cdescr": "在原车导航提示禁止变道的隧道区间内暂停自动超车与返回变道。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "RoundaboutLaneChangeHold",
+      "title": "회전교차로 자동 차로변경 보류",
+      "etitle": "Hold Auto Lane Change at Roundabouts",
+      "ctitle": "环岛暂停自动变道",
+      "descr": "60 km/h 미만에서 회전교차로 진입·통과 중(표지 통과 후 최대 20초) 자동 차로변경을 보류합니다.",
+      "edescr": "Holds automatic lane changes below 60 km/h while approaching or traversing a roundabout.",
+      "cdescr": "低于 60 km/h 进入或通过环岛时暂停自动变道。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "CenterlineReturnGuard",
+      "title": "중앙선 역주행 방지 자동 복귀",
+      "etitle": "Centerline Wrong-Way Return Guard",
+      "ctitle": "越过黄实线自动返回车道",
+      "descr": "회피 등으로 황색 중앙선이 차량 우측에 1.5초 이상 연속 감지되면 우측 후측방(BSM)·레이더·차로 폭(2.2m 이상) 안전 확인 후 우측 차로로 자동 복귀합니다.",
+      "edescr": "Automatically returns to the right lane when a yellow centerline remains on the right for 1.5 s and the right lane (>=2.2 m, BSM & radar clear) is safe.",
+      "cdescr": "当右侧连续 1.5 秒检测到黄色中心线且右侧盲区、雷达及车道宽度（>=2.2m）确认安全时自动返回右侧车道。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai, Kia and Genesis cars.",
+          "zh": "仅用于现代、起亚和捷尼赛思车型。"
+        }
+      ]
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "WideTurnGuide",
+      "title": "광각 좌회전 유도선 보조 [실험]",
+      "etitle": "Wide-Camera Left-Turn Guide Assist [Experimental]",
+      "ctitle": "广角左转引导线辅助 [实验]",
+      "descr": "정차 후 교차로 좌회전(9~30 km/h) 중 광각 카메라로 바닥 녹색·분홍색 유도선을 추적해 안쪽 차선 침범을 최대 10%(횡가속 0.12 m/s² 이내)만 부드럽게 억제합니다.",
+      "edescr": "Tracks green/pink intersection left-turn guide lines with the wide camera (9-30 km/h) and attenuates excessive inside cut-in by up to 10% (<=0.12 m/s^2).",
+      "cdescr": "停车后路口左转（9~30 km/h）时利用广角相机跟踪绿色/粉色引导线，最多抑制 10%（<=0.12 m/s²）的内侧切线。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "segmented",
+      "options": {
+        "ko": [
+          "꺼짐",
+          "기록만",
+          "보조"
+        ],
+        "en": [
+          "Off",
+          "Log Only",
+          "Assist"
+        ],
+        "zh": [
+          "关闭",
+          "仅记录",
+          "辅助"
+        ]
+      }
+    },
+    {
+      "group": "조향일반",
+      "egroup": "LAT",
+      "cgroup": "转向",
+      "name": "HiPassGuide",
+      "title": "하이패스 파란 유도선 보조 [실험]",
+      "etitle": "Hi-Pass Blue Guide Line Assist [Experimental]",
+      "ctitle": "Hi-Pass 蓝色引导线辅助 [实验]",
+      "descr": "톨게이트 접근(남은 거리 20~180m, 15~70 km/h) 시 이미 진입한 자차로의 파란 하이패스 유도선을 인식해 중앙 이탈 조향을 최대 8%(횡가속 0.08 m/s² 이내) 감쇠 보정합니다.",
+      "edescr": "Attenuates off-center steering by up to 8% (<=0.08 m/s^2) toward an already anchored blue Hi-Pass stripe within 20-180 m of a tollgate (15-70 km/h).",
+      "cdescr": "接近收费站（20~180m，15~70 km/h）时跟踪当前车道已锁定的蓝色引导线，最多衰减 8%（<=0.08 m/s²）偏离转向。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "segmented",
+      "options": {
+        "ko": [
+          "꺼짐",
+          "관찰만",
+          "제한 보조"
+        ],
+        "en": [
+          "Off",
+          "Observe Only",
+          "Bounded Assist"
+        ],
+        "zh": [
+          "关闭",
+          "仅观察",
+          "受限辅助"
+        ]
+      }
+    },
+    {
+      "group": "속도제어",
+      "egroup": "SPEED",
+      "cgroup": "速度",
+      "name": "GpsSpeedCalib",
+      "title": "GPS 실제 속도 보정",
+      "etitle": "GPS True-Speed Calibration",
+      "ctitle": "GPS 真实车速校准",
+      "descr": "고속 직진 평지 주행(36 km/h 이상)에서 GPS 도플러 실속도와 휠 속도 오차를 자동 학습(300샘플 이상, -10%~+5% 제한)하여 과속카메라·구간단속 감속 속도를 실제 GPS 속도에 맞춥니다.",
+      "edescr": "Learns the GPS Doppler true-speed to wheel-speed ratio (clamped to 0.90-1.05 after >=300 steady highway samples) and calibrates speed-camera and section targets.",
+      "cdescr": "在高速平直路段自动学习 GPS 真实车速与轮速比例（>=300 样本，限制 0.90~1.05），使测速与区间测速目标对准真实 GPS 速度。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     }
   ]
 }

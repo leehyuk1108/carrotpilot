@@ -721,7 +721,8 @@ class Car:
       bools = ('VehicleNaviSchoolZoneControl', 'VehicleNaviRampCurveControl', 'VehicleNaviDecelCancel', 'VehicleNaviDecelCancelBox',
                'VehicleNaviDecelCancelMobileZone', 'VehicleNaviDecelCancelBump', 'VehicleNaviDecelCancelUnknown',
                'VehicleNaviDecelCancelEarlyWarning', 'VehicleNaviSectionAvgControl', 'VNaviRouteDrive',
-               'VNaviRampCurveControl', 'SmoothLeadStop', 'SmoothFinalStop', 'CanfdBlinkerKick')
+               'VNaviRampCurveControl', 'SmoothLeadStop', 'SmoothFinalStop', 'CanfdBlinkerKick',
+               'TunnelLaneChangeHold', 'RoundaboutLaneChangeHold')
     elif brand == 'mazda':
       ints = ('SpeedFromPCM',)
     elif brand not in ('toyota', 'honda'):

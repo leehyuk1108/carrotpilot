@@ -707,7 +707,10 @@ def main(demo=False):
 
   # messaging
   pm = PubMaster(["modelV2", "drivingModelData", "cameraOdometry"])
-  sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl", "selfdriveState", "liveDelay", "carrotMan", "radarState",
+  from openpilot.selfdrive.modeld.hipass_guide import HiPassGuide
+  from openpilot.selfdrive.modeld.turn_guide import TurnGuide
+  from openpilot.selfdrive.car.stock_lane_markings import lane_boottime_ns
+  sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl", "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState",
                   "onroadEvents", "roadMarks", "controlsState"])
 
   publish_state = PublishState()
@@ -723,6 +726,7 @@ def main(demo=False):
 
   model_transform_main = np.zeros((3, 3), dtype=np.float32)
   model_transform_extra = np.zeros((3, 3), dtype=np.float32)
+  calib_done = False
   live_calib_seen = False
   device_from_calib_euler = dc = None
   calib_pending = False  # a liveCalibration update received while no camera pair arrived (live switch withdraw path)
@@ -736,6 +740,8 @@ def main(demo=False):
   else:
     CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
   cloudlog.info("modeld got CarParams: %s", CP.brand)
+  hipass = HiPassGuide(CP.minSteerSpeed) if use_extra_client else None
+  turn_guide = TurnGuide(CP.minSteerSpeed) if use_extra_client else None
 
   # TODO this needs more thought, use .2s extra for now to estimate other delays
   # TODO Move smooth seconds to action function
@@ -771,14 +777,23 @@ def main(demo=False):
                            'AutoOvertakeFastSpeedDiff', 'AutoOvertakeSlowTime', 'AutoOvertakeCooldown'),
                      bools=('LaneChangeLeverWait', 'LaneChangeBsmAbort', 'ObdControl', 'ObdTurnSignalHold',
                             'ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator',
-                            'AutoOvertakeEnabled', 'AutoOvertakeReturnEnabled', 'VNaviJunctionAssist'))
+                            'AutoOvertakeEnabled', 'AutoOvertakeReturnEnabled', 'VNaviJunctionAssist', 'CenterlineReturnGuard'))
   params = Tuning(io, params, interval=1., floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'CameraYawTrimDeg'),
+                  ints=('WideTurnGuide', 'HiPassGuide'),
                   live_floats=('VEgoStopping',))   # get_stopping_speed() writes it back when it is out of range
   io.start()
   status_poll = DeviceStatus(Params, usbgpu_present, usbgpu_compiled_path)
   while True:
     loop_start, cpu_start = time.monotonic(), time.thread_time()
     frame += 1
+    if frame == 1 or frame % 20 == 0:
+      try:
+        if turn_guide is not None:
+          turn_guide.select(params.get_int("WideTurnGuide"))
+        if hipass is not None:
+          hipass.select(params.get_int("HiPassGuide"))
+      except Exception:
+        pass
     if frame % 100 == 0:
       custom_lat_delay = params.get_float("SteerActuatorDelay") * 0.01
       lat_smooth_seconds = params.get_float("LatSmoothSec") * 0.01
@@ -1028,11 +1043,21 @@ def main(demo=False):
         0 if route is None else route.xTurnInfo, 0. if route is None else route.xDistToTurn) or 'none'
       modelv2_send.modelV2.meta.autoLaneChangeWaits = DH.auto_change_waits
       modelv2_send.modelV2.meta.autoLaneChangePosts = DH.posts_ahead or DH.bsm_abort_posts and DH.bsm_abort_alert != log.LaneChangeDirection.none
+      _now_mono = time.monotonic()
+      _now_boot_ns = lane_boottime_ns()
+      _pose = sm['livePose']
+      _pose_yaw_rate = (
+        float(_pose.angularVelocityDevice.z)
+        if sm.valid['livePose'] and sm.alive['livePose'] and 0 <= _now_mono - sm.recv_time['livePose'] < .2
+        and _pose.inputsOK and _pose.sensorsOK and 0 <= _now_boot_ns - sm.logMonoTime['livePose'] < 200_000_000
+        and _pose.posenetOK and _pose.angularVelocityDevice.valid
+        else (float(car_state.yawRate) if _ind_valid and math.isfinite(car_state.yawRate) and car_state.yawRate != 0.0 else None)
+      )
       DH.update_external_indicators(
         car_state, modelv2_send.modelV2, sm['carControl'].latActive, sm['carrotMan'],
-        carrot_fresh=sm.seen['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5,
+        carrot_fresh=sm.seen['carrotMan'] and _now_mono - sm.recv_time['carrotMan'] < .5,
         indicator_valid=_ind_valid, indicator_curvature=float(action.desiredCurvature),
-        indicator_yaw_rate=float(car_state.yawRate) if _ind_valid else None,
+        indicator_yaw_rate=_pose_yaw_rate if _ind_valid else None,
         long_active=_long_ok,
       )
       modelv2_send.modelV2.meta.autoTurnSignal = DH.auto_turn_signal
@@ -1062,6 +1087,13 @@ def main(demo=False):
       modelv2_send.modelV2.meta.distanceToRoadEdgeLeft = float(DH.left.dist_to_edge)
       modelv2_send.modelV2.meta.distanceToRoadEdgeRight = float(DH.right.dist_to_edge)
       modelv2_send.modelV2.meta.desire = DH.desire
+      if hipass is not None and hipass.mode:
+        hipass.observe(modelv2_send.modelV2, sm, meta_main, meta_extra, buf_extra, model_transform_extra,
+                       _ind_valid and calib_done and not prepare_only and model_output_valid, _now_boot_ns)
+      if turn_guide is not None and turn_guide.mode:
+        turn_guide.observe(modelv2_send.modelV2, sm, meta_main, meta_extra, buf_extra, model_transform_extra, _pose_yaw_rate,
+                           _ind_valid and calib_done and not prepare_only, _now_boot_ns,
+                           lane_est=getattr(DH, "lane_position", None))
       modelv2_send.modelV2.meta.laneChangeProb = DH.lane_change_ll_prob
       # Retain the wire field for older log/replay readers; this limiter is retired.
       modelv2_send.modelV2.meta.modelTurnSpeed = 200.0

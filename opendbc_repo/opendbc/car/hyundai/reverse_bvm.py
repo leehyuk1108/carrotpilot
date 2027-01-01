@@ -22,14 +22,16 @@ STEERING_CONFIRM_NS = 150_000_000
 
 
 def supports_reverse_bvm(cp) -> bool:
-  # Use the DBC flags directly. This display has no dependency on a radar or drive profile.
+  # Use the DBC flags directly. Supports both 0x45 (GEAR, K8/ccNC) and 0x40 (GEAR_ALT, GV80/GV80 PE).
   return (cp.brand == "hyundai" and cp.carFingerprint not in EXCLUDED_FINGERPRINTS
-          and bool(cp.flags & HyundaiFlags.CANFD) and bool(cp.extFlags & HyundaiExtFlags.CANFD_GEARS_69))
+          and bool(cp.flags & HyundaiFlags.CANFD)
+          and (bool(cp.extFlags & HyundaiExtFlags.CANFD_GEARS_69) or bool(cp.flags & HyundaiFlags.CANFD_ALT_GEARS)))
 
 
 def compatible(bus: int, messages: dict[int, int]) -> bool:
-  # Panda independently confirms R on the same E-CAN gear layout.
-  return bus % 4 == 0 and messages.get(0x45) == 24 and messages.get(SVM_STATUS) == 8
+  # Panda independently confirms R on the same E-CAN gear layout (0x45 DLC=24 or 0x40 DLC=32).
+  has_gear = (messages.get(0x45) == 24) or (messages.get(0x40) == 32)
+  return bus % 4 == 0 and has_gear and messages.get(SVM_STATUS) == 8
 
 
 class ReverseBvm:

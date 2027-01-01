@@ -22,6 +22,7 @@ from openpilot.common.constants import CV
 from openpilot.common.gps import get_gps_location_service
 from openpilot.common.tbt_signal import StockTurnResumeGuard
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
+from openpilot.selfdrive.carrot.speed_calib import camera_target_kph
 from openpilot.selfdrive.carrot.pass_conditions import ROAD_MAX_NS
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 from openpilot.selfdrive.carrot.deceleration_source import deceleration_candidates, e2e_speed_camera_cap
@@ -333,6 +334,7 @@ class CarrotServ:
     self.last_atc_from_stock = False
     self.stock_turn_resume = StockTurnResumeGuard()
     self.vNaviJunctionAssist = False
+    self.gpsSpeedRatio = 0.0
     self.vehicle_navi_tbt_active = False
     self.vehicle_navi_tbt_hold = None
     self.vehicle_navi_tbt_display_type = 0
@@ -361,6 +363,10 @@ class CarrotServ:
     self.vehicleNaviSchoolZoneControl = self.params.get_bool("VehicleNaviSchoolZoneControl")
     self.vehicleSpeedCameraControlMode = min(3, max(0, self.params.get_int("VehicleSpeedCameraControlMode")))
     self.autoNaviSpeedSafetyFactor = float(self.params.get_int("AutoNaviSpeedSafetyFactor")) * 0.01
+    try:
+      self.gpsSpeedRatio = self.params.get_float("GpsSpeedRatio") if self.params.get_bool("GpsSpeedCalib") else 0.0
+    except Exception:
+      self.gpsSpeedRatio = 0.0
     self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
     self.autoNaviCountDownMode = self.params.get_int("AutoNaviCountDownMode")
     self.turnSpeedControlMode= self.params.get_int("TurnSpeedControlMode")
@@ -487,6 +493,9 @@ class CarrotServ:
 
     self.traffic_light_q.append((x,y,color,cnf))
 
+
+  def _camera_target_kph(self, target_kph, CS):
+    return camera_target_kph(target_kph, getattr(self, "gpsSpeedRatio", 0.0), float(getattr(CS, "vCluRatio", 0.0) if CS is not None else 0.0))
 
   def calculate_current_speed(self, left_dist, safe_speed_kph, safe_time, safe_decel_rate):
     safe_speed = safe_speed_kph / 3.6
@@ -2299,6 +2308,7 @@ class CarrotServ:
       self.nGoPosDist = 0
 
     rear_camera_speed, rear_camera_remaining = self._rear_camera_speed(CS, delta_dist)
+    rear_camera_speed = self._camera_target_kph(rear_camera_speed, CS)
     camera_pass_speed, camera_pass_remaining_m, camera_pass_remaining_s = self._camera_pass_speed(CS, delta_dist)
     if self.xSpdType < 0 or (self.xSpdType not in [100,101] and self.xSpdDist <= 0) or (self.xSpdType in [100,101] and self.xSpdDist < -250):
       self.xSpdType = -1
@@ -2339,14 +2349,15 @@ class CarrotServ:
     if legacy_sdi_active:
       safe_sec = self.autoNaviSpeedBumpTime if spd_type == 22 else self.autoNaviSpeedCtrlEnd
       decel = self.autoNaviSpeedDecelRate
-      sdi_speed = min(sdi_speed, self.calculate_current_speed(spd_dist, spd_limit, safe_sec, decel))
+      sdi_limit = spd_limit if spd_type == 22 else self._camera_target_kph(spd_limit, CS)
+      sdi_speed = min(sdi_speed, self.calculate_current_speed(spd_dist, sdi_limit, safe_sec, decel))
       self.active_carrot = 5 if spd_type == 22 else 3
       if spd_type == 4 or (spd_type in [100, 101] and spd_dist <= 0):
-        sdi_speed = spd_limit
+        sdi_speed = sdi_limit
         self.active_carrot = 4
     if vehicle_speed_camera_active:
       vehicle_camera_speed = self.calculate_current_speed(CS.speedLimitDistance,
-                                                          CS.speedLimit * self.autoNaviSpeedSafetyFactor,
+                                                          self._camera_target_kph(CS.speedLimit * self.autoNaviSpeedSafetyFactor, CS),
                                                           self.autoNaviSpeedCtrlEnd,
                                                           self.autoNaviSpeedDecelRate)
       #self.active_carrot = 6
@@ -2363,7 +2374,7 @@ class CarrotServ:
       if vehicle_school_zone_speed < 250:
         self.active_carrot = 6
       if self._vehicle_section_zone_enabled(CS):
-        vehicle_section_zone_speed = CS.vehicleNaviSpeed * self.autoNaviSpeedSafetyFactor
+        vehicle_section_zone_speed = self._camera_target_kph(CS.vehicleNaviSpeed * self.autoNaviSpeedSafetyFactor, CS)
         self.active_carrot = 4
 
     #print(f"sdi_speed: {sdi_speed}, vehicle_speed_camera_active: {vehicle_speed_camera_active}, xSpdType: {self.xSpdType}, xSpdDist: {self.xSpdDist}, active_carrot: {self.active_carrot}, v_ego_kph: {v_ego_kph}, nRoadLimitSpeed: {self.nRoadLimitSpeed}")
