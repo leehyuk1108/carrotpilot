@@ -27,9 +27,9 @@
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, 536, 240);
     if (complete || !prefs.welcome) {
-      quad(0, 0, 800, 168, 68, 46, 400, 84, 1);
-      quad(448, 348, 340, 16, 98, 147, 340, 8, .16);
-      quad(448, 348, 340, 16, 98, 147, 340, 8, .96);
+      quad(0, 0, 800, 168, 68, 58, 400, 84, 1);
+      quad(448, 348, 340, 16, 98, 190, 340, 8, .16);
+      quad(448, 348, 340, 16, 98, 190, 340, 8, .96);
       return;
     }
     const full = smooth((t - 1.60) / .24);
@@ -38,42 +38,42 @@
       const wordOp = (1 - full) * (1 - lock);
       if (wordOp >= .004) {
         const c = quint((t - .22) / .92);
-        const sc = .4032 + (.1160 - .4032) * c, cy = 88 + (78.5 - 88) * c, dh = 108 * sc;
+        const sc = .4032 + (.1160 - .4032) * c, cy = 100 + (90.5 - 100) * c, dh = 108 * sc;
         for (const [sx, sw, dx0, dx1] of glyphs) {
           const dw = sw * sc, cx = 268 + dx0 + (dx1 - dx0) * c;
           quad(sx, 344, sw, 108, cx - dw * .5, cy - dh * .5, dw, dh, wordOp);
         }
       }
-      if (lock >= .004) quad(448, 376, 144, 36, 232, 69, 72, 18, lock * (1 - full));
+      if (lock >= .004) quad(448, 376, 144, 36, 232, 81, 72, 18, lock * (1 - full));
       if (t > .98) {
         const wave = (t - .98) / .72, wingFade = 1 - full;
         for (let i = 0; i < 28; i++) {
           const v = i / 27, op = smooth((wave * 1.45 - v * .65) / .55) * wingFade;
-          if (op >= .004) quad(0, 172 + i * 6, 800, 6, 68, 46 + i * 3, 400, 3, op);
+          if (op >= .004) quad(0, 172 + i * 6, 800, 6, 68, 58 + i * 3, 400, 3, op);
         }
       }
     }
-    if (full >= .004) quad(0, 0, 800, 168, 68, 46, 400, 84, full);
+    if (full >= .004) quad(0, 0, 800, 168, 68, 58, 400, 84, full);
     const barIn = smooth((t - 1.50) / .34);
     if (barIn < .004) return;
-    quad(448, 348, 340, 16, 98, 147, 340, 8, .16 * barIn);
+    quad(448, 348, 340, 16, 98, 190, 340, 8, .16 * barIn);
     if (!prefs.progress || t < 2.28) {
       const cycle = (Math.max(0, t - 1.54) / 1.80) % 1;
       const split = .78 / 1.80;
       const head = cycle < split ? quint(cycle / split) : 1;
       const tail = cycle < split ? 0 : quint((cycle - split) / (1 - split));
       const w = 340 * Math.max(0, head - tail);
-      if (w >= .4) quad(448, 348, 340, 16, 98 + 340 * tail, 147, w, 8, .96 * barIn);
+      if (w >= .4) quad(448, 348, 340, 16, 98 + 340 * tail, 190, w, 8, .96 * barIn);
       return;
     }
     let intensity = .96;
     if (t < 2.70) {
       const mix = smooth((t - 2.28) / .42);
-      quad(448, 348, 340, 16, 98, 147, 340, 8, .96 * (1 - mix));
+      quad(448, 348, 340, 16, 98, 190, 340, 8, .96 * (1 - mix));
       intensity *= mix;
     }
     const w = 340 * progress;
-    if (w >= .4) quad(448, 348, 340, 16, 98, 147, w, 8, intensity);
+    if (w >= .4) quad(448, 348, 340, 16, 98, 190, w, 8, intensity);
   }
 
   // Same coordinates and timing as loading/art.py, using the bundled atlas.
@@ -150,8 +150,8 @@
     } else {
       ctx.textAlign = "center";
       ctx.fillStyle = "#ddd";
-      ctx.font = "500 19px sans-serif";
-      ctx.fillText(elapsed < delay ? tr("시스템 시작 중", "Starting", "系统启动中") : Math.round(progress * 100) + "%", 268, 194);
+      ctx.font = style === "sequence" ? "500 17px sans-serif" : "500 19px sans-serif";
+      ctx.fillText(elapsed < delay ? tr("시스템 시작 중", "Starting", "系统启动中") : Math.round(progress * 100) + "%", 268, style === "sequence" ? 222 : 194);
     }
   }
 

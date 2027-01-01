@@ -80,9 +80,9 @@ class LoadingArt:
 
   def _sequence(self, t, progress, complete):
     if complete or not self.opts.welcome:
-      self.blit(0, 0, 800, 168, 68.0, 46.0, 1.0, False, 400.0, 84.0)
-      self.blit(448, 348, 340, 16, 98.0, 147.0, 0.16, False, 340.0, 8.0)
-      self.blit(448, 348, 340, 16, 98.0, 147.0, 0.96, False, 340.0, 8.0)
+      self.blit(0, 0, 800, 168, 68.0, 58.0, 1.0, False, 400.0, 84.0)
+      self.blit(448, 348, 340, 16, 98.0, 190.0, 0.16, False, 340.0, 8.0)
+      self.blit(448, 348, 340, 16, 98.0, 190.0, 0.96, False, 340.0, 8.0)
       return
     full = smooth((t - 1.60) / 0.24)
     if full < 1.0:
@@ -91,14 +91,14 @@ class LoadingArt:
       if word_op >= 0.004:
         c = quint((t - 0.22) / 0.92)
         sc = 0.4032 + (0.1160 - 0.4032) * c
-        cy = 88.0 + (78.5 - 88.0) * c
+        cy = 100.0 + (90.5 - 100.0) * c
         dh = 108.0 * sc
         for sx, sw, dx0, dx1 in SEQ_GLYPHS:
           dw = sw * sc
           cx = 268.0 + dx0 + (dx1 - dx0) * c
           self.blit(sx, 344, sw, 108, cx - dw * 0.5, cy - dh * 0.5, word_op, False, dw, dh)
       if lock >= 0.004:
-        self.blit(448, 376, 144, 36, 232.0, 69.0, lock * (1.0 - full), False, 72.0, 18.0)
+        self.blit(448, 376, 144, 36, 232.0, 81.0, lock * (1.0 - full), False, 72.0, 18.0)
       if t > 0.98:
         wave = (t - 0.98) / 0.72
         wing_fade = 1.0 - full
@@ -106,13 +106,13 @@ class LoadingArt:
           v = i / 27.0
           op = smooth((wave * 1.45 - v * 0.65) / 0.55) * wing_fade
           if op >= 0.004:
-            self.blit(0, 172 + i * 6, 800, 6, 68.0, 46.0 + i * 3.0, op, False, 400.0, 3.0)
+            self.blit(0, 172 + i * 6, 800, 6, 68.0, 58.0 + i * 3.0, op, False, 400.0, 3.0)
     if full >= 0.004:
-      self.blit(0, 0, 800, 168, 68.0, 46.0, full, False, 400.0, 84.0)
+      self.blit(0, 0, 800, 168, 68.0, 58.0, full, False, 400.0, 84.0)
     bar_in = smooth((t - 1.50) / 0.34)
     if bar_in < 0.004:
       return
-    self.blit(448, 348, 340, 16, 98.0, 147.0, 0.16 * bar_in, False, 340.0, 8.0)
+    self.blit(448, 348, 340, 16, 98.0, 190.0, 0.16 * bar_in, False, 340.0, 8.0)
     if progress is None or t < SEQ_INTRO:
       cycle = ((max(0.0, t - 1.54)) / 1.80) % 1.0
       if cycle < (0.78 / 1.80):
@@ -123,18 +123,18 @@ class LoadingArt:
         tail = quint((cycle - (0.78 / 1.80)) / (1.02 / 1.80))
       w = 340.0 * max(0.0, head - tail)
       if w >= 0.4:
-        self.blit(448, 348, 340, 16, 98.0 + 340.0 * tail, 147.0, 0.96 * bar_in, False, w, 8.0)
+        self.blit(448, 348, 340, 16, 98.0 + 340.0 * tail, 190.0, 0.96 * bar_in, False, w, 8.0)
       return
     p = max(0, min(progress, 100)) * 0.01
     if SEQ_INTRO <= t < SEQ_INTRO + 0.42:
       mix = smooth((t - SEQ_INTRO) / 0.42)
-      self.blit(448, 348, 340, 16, 98.0, 147.0, 0.96 * (1.0 - mix), False, 340.0, 8.0)
+      self.blit(448, 348, 340, 16, 98.0, 190.0, 0.96 * (1.0 - mix), False, 340.0, 8.0)
       intensity = 0.96 * mix
     else:
       intensity = 0.96
     w = 340.0 * p
     if w >= 0.4:
-      self.blit(448, 348, 340, 16, 98.0, 147.0, intensity, False, w, 8.0)
+      self.blit(448, 348, 340, 16, 98.0, 190.0, intensity, False, w, 8.0)
 
   def _lights(self, t, progress, complete):
     # Right half of the background and lamps, mirrored on the GPU.
@@ -208,7 +208,7 @@ class LoadingArt:
           self.note = f"{progress}%  ·  {self.note}" if lines and progress < 100 else f"{progress}%"
         ui._text_font.cover(self.note)
         self.last = key
-      self.label(ui._font(), self.note, 188, 19, 221, k)
+      self.label(ui._font(), self.note, 217 if self.style == "sequence" else 188, 17 if self.style == "sequence" else 19, 221, k)
     else:
       # Preserve the original USB model and other status lines.
       for i, line in enumerate(lines):
