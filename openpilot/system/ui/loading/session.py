@@ -77,7 +77,7 @@ def run(session, spinner_factory):
   spinner = spinner_factory()
   os.set_blocking(0, False)
   pending = b""
-  final_frame = finishing = steady = False
+  final_frame = finishing = False
   for drawing in gui_app.render():
     if final_frame:
       # EndDrawing has swapped the last frame. Keep it lit without more draws.
@@ -98,11 +98,6 @@ def run(session, spinner_factory):
           spinner.set_text(part.decode("utf-8", "replace"))
 
     art = spinner.art
-    if art and not steady and time.monotonic() - art.start > max(2.4, art.intro):
-      rl.set_target_fps(10)
-      gui_app._target_fps = 10
-      steady = True
-
     if finishing or os.path.exists(session + "/finish"):
       if not art or not drawing or _display_claimed():
         _release_session(session)

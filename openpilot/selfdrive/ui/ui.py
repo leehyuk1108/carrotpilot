@@ -18,10 +18,9 @@ else:
 
 
 def main():
-  # C3/C3X can use core7 as well as little cores and core6.
-  # C4 retains core6; all onroad UI workers remain SCHED_OTHER/nice19.
+  # C3/C3X는 core7을 추가로 사용하고, C4를 포함한 TICI 계열 온로드 UI 워커는 SCHED_OTHER/nice19로 리틀 코어와 core6을 공유한다.
   c3 = TICI and HARDWARE.get_device_type() in ('tici', 'tizi')
-  scheduler = DisplayScheduler(6, enabled=TICI, include_little=c3, extra_onroad_cores=(7,) if c3 else ())
+  scheduler = DisplayScheduler(6, enabled=TICI, include_little=TICI, extra_onroad_cores=(7,) if c3 else ())
   # GC는 계속 끈다 — 기존 config_realtime_process가 하던 GC pause(프레임
   # 히치) 방지는 유지해야 한다.
   gc.disable()
@@ -41,6 +40,9 @@ def main():
 
   for rendered in gui_app.render():
     ui_state.update()
+    ss, cs = ui_state.sm["selfdriveState"], ui_state.sm["carState"]
+    urgent = ss.alertSize.raw != 0 or ss.alertHudVisual.raw != 0 or cs.leftBlindspot or cs.rightBlindspot
+    gui_app.set_engaged_throttle(ui_state.engaged, urgent)
     scheduler.update(ui_state.started)
     if rendered:
       impact_prompt.render()

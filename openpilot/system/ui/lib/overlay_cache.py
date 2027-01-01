@@ -61,8 +61,9 @@ class OverlayLayer:
     frame = gui_app.frame
     layout_key = (rect.x, rect.y, rect.width, rect.height, key)
     age = now - self._painted_at
+    full_rate = getattr(gui_app, "runtime_fps", 20) <= 20 and getattr(gui_app, "target_fps", 20) > 20
     repaint = (not self._ready or layout_key != self._key or
-               age < 0 or age >= self.MAX_AGE or
+               age < 0 or age >= self.MAX_AGE or full_rate or
                (frame != self._frame and frame % 2 == self.phase))
     if repaint:
       # Switch only the FBO: retain the caller's viewport, projection, scale and
@@ -107,7 +108,8 @@ class DisplayClock:
 
   def update_filter(self, filt, value):
     if filt.initialized:
-      retention = self.retention(1.0 - filt.alpha)
+      steps = self.frames * (getattr(gui_app, "target_fps", 20) / 20.0)
+      retention = (1.0 - filt.alpha) ** steps
       filt.x = retention * filt.x + (1.0 - retention) * value
     else:
       filt.x = value

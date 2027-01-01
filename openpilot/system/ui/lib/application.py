@@ -4,6 +4,7 @@ import math
 import os
 import queue
 import re
+import select
 import time
 import signal
 import sys
@@ -30,11 +31,14 @@ import datetime
 if TYPE_CHECKING:
   from openpilot.system.ui.lib.glyph_coverage import GlyphCoverage
 
-#_DEFAULT_FPS = int(os.getenv("FPS", {'tizi': 20}.get(HARDWARE.get_device_type(), 60)))
-_DEFAULT_FPS = 20 
+_IS_MICI = HARDWARE.get_device_type() == "mici"
+_DEFAULT_FPS = 60 if _IS_MICI else 20
+_ENGAGED_CRUISE_FPS = 20
+_TOUCH_BOOST_HOLD_S = 1.5
 FPS_LOG_INTERVAL = 5  # Seconds between logging FPS drops
 FPS_DROP_THRESHOLD = 0.9  # FPS drop threshold for triggering a warning
 FPS_CRITICAL_THRESHOLD = 0.5  # Critical threshold for triggering strict actions
+_MICI_DISPLAY_PACED_FPS_WARN = 25
 MOUSE_THREAD_RATE = 140  # touch controller runs at 140Hz
 MAX_TOUCH_SLOTS = 2
 TOUCH_HISTORY_TIMEOUT = 3.0  # Seconds before touch points fade out
@@ -184,7 +188,7 @@ def font_fallback(font: rl.Font, text: str | bytes | None = None) -> rl.Font:
   if isinstance(text, bytes):
     text = text.decode("utf-8", errors="replace")
   # Non-ASCII punctuation, Latin accents and emoji do not require a font change.
-  if isinstance(text, str) and _KOREAN_TEXT_RE.search(text):
+  if isinstance(text, str) and not text.isascii() and _KOREAN_TEXT_RE.search(text):
     return gui_app.font(FontWeight.DISPLAY)
   return font
 
@@ -243,14 +247,34 @@ class MouseState:
 
   def _run_thread(self):
     touch_fd = self._open_touch_device()
+    was_idle = False
     try:
       while not self._exit_event.is_set():
-        rl.poll_input_events()
         if touch_fd is not None:
+          if not any(self._slot_active):
+            try:
+              readable, _, _ = select.select([touch_fd], [], [], 0.05)
+            except (OSError, ValueError):
+              self._exit_event.wait(0.05)
+              readable = []
+            was_idle = True
+            if self._exit_event.is_set():
+              break
+            rl.poll_input_events()
+            if readable:
+              self._read_touch_events(touch_fd)
+            continue
+
+          if was_idle:
+            self._rk = Ratekeeper(MOUSE_THREAD_RATE, print_delay_threshold=None)
+            was_idle = False
+          rl.poll_input_events()
           self._read_touch_events(touch_fd)
+          self._rk.keep_time()
         else:
+          rl.poll_input_events()
           self._handle_mouse_event()
-        self._rk.keep_time()
+          self._rk.keep_time()
     finally:
       if touch_fd is not None:
         os.close(touch_fd)
@@ -371,6 +395,13 @@ def bmfont_coverage(path: Path) -> "GlyphCoverage":
   return coverage
 
 
+def _recording_rates(render_fps: int) -> tuple[int, int]:
+  # C4 60Hz 구동 시에도 녹화 클립은 20fps로 유지하고 GPU readback 주기를 기존과 동일하게 맞춘다.
+  render_fps = render_fps if render_fps > 0 else _DEFAULT_FPS
+  clip_fps = min(20, render_fps) if _IS_MICI else render_fps
+  return clip_fps, round(3 * render_fps / clip_fps)
+
+
 class GuiApplication:
   def __init__(self, width: int | None = None, height: int | None = None):
     # Capture the actual target after BeginDrawing: PLATFORM_COMMA binds its
@@ -405,6 +436,9 @@ class GuiApplication:
     self._ffmpeg_stop_event: threading.Event | None = None
     self._textures: dict[str, rl.Texture] = {}
     self._target_fps: int = _DEFAULT_FPS
+    self._runtime_fps: int = _DEFAULT_FPS
+    self._display_paced: bool = False
+    self._touch_boost_until: float = 0.0
     self._last_fps_log_time: float = time.monotonic()
     self._frame = 0
     self._window_close_requested = False
@@ -492,11 +526,9 @@ class GuiApplication:
     preset = "ultrafast"
 
     fps = self._target_fps if self._target_fps > 0 else _DEFAULT_FPS
-    # Frames reach ffmpeg only every `_record_every_n` render frames, so the
-    # declared input rate must match that real capture rate; otherwise the
-    # encoded video plays back exactly `_record_every_n` times too fast.
-    capture_fps = fps / max(1, self._record_every_n)
-    output_fps = fps * record_speed
+    clip_fps, self._record_every_n = _recording_rates(fps)
+    capture_fps = fps / self._record_every_n
+    output_fps = clip_fps * record_speed
 
     ffmpeg_args = [
       "ffmpeg",
@@ -580,6 +612,25 @@ class GuiApplication:
   def target_fps(self):
     return self._target_fps
 
+  @property
+  def runtime_fps(self):
+    return self._runtime_fps
+
+  def set_engaged_throttle(self, engaged: bool, urgent: bool = False) -> None:
+    if not _IS_MICI or self._target_fps != 60 or OFFSCREEN:
+      return
+    now = time.monotonic()
+    if self._mouse_events or self._last_mouse_event.left_down:
+      self._touch_boost_until = now + _TOUCH_BOOST_HOLD_S
+    recording = self._record_enabled or RECORD
+    throttle = engaged and not urgent and not recording and now >= self._touch_boost_until
+    desired = _ENGAGED_CRUISE_FPS if throttle else 60
+    if desired != self._runtime_fps:
+      self._runtime_fps = desired
+      self._display_paced = desired == 60
+      rl.set_target_fps(0 if self._display_paced else desired)
+      self._last_fps_log_time = now
+
   def request_close(self):
     self._window_close_requested = True
 
@@ -610,7 +661,8 @@ class GuiApplication:
         rl.set_texture_filter(self._render_texture.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
 
       if RECORD:
-        output_fps = fps * RECORD_SPEED
+        clip_fps, self._record_every_n = _recording_rates(fps)
+        output_fps = clip_fps * RECORD_SPEED
         ffmpeg_args = [
           'ffmpeg',
           '-v', 'warning',          # Reduce ffmpeg log spam
@@ -618,7 +670,7 @@ class GuiApplication:
           '-f', 'rawvideo',         # Input format
           '-pix_fmt', 'rgba',       # Input pixel format
           '-s', f'{self._scaled_width}x{self._scaled_height}',  # Input resolution
-          '-r', str(fps),           # Input frame rate
+          '-r', str(clip_fps),      # Input frame rate
           '-i', 'pipe:0',           # Input from stdin
           '-vf', 'vflip,format=yuv420p',  # Flip vertically and convert to yuv420p
           '-r', str(output_fps),    # Output frame rate (for speed multiplier)
@@ -640,10 +692,12 @@ class GuiApplication:
         self._ffmpeg_thread = threading.Thread(target=self._ffmpeg_writer_thread, daemon=True)
         self._ffmpeg_thread.start()
 
-      # OFFSCREEN disables FPS limiting for fast offline rendering (e.g. clips)
-      rl.set_target_fps(0 if OFFSCREEN else fps)
+      # C4 DRM 백엔드는 페이지 플립 시 VBlank를 대기하므로 이중 60fps 타이머 제한을 해제한다.
+      self._display_paced = _IS_MICI and fps == 60
+      rl.set_target_fps(0 if OFFSCREEN or self._display_paced else fps)
 
       self._target_fps = fps
+      self._runtime_fps = fps
       self._load_fonts(font_weights)
       self._patch_text_functions()
       self._patch_scissor_mode()
@@ -969,12 +1023,13 @@ class GuiApplication:
         self._mouse_events = self._mouse.get_events()
         if len(self._mouse_events) > 0:
           self._last_mouse_event = self._mouse_events[-1]
+          self._touch_boost_until = time.monotonic() + _TOUCH_BOOST_HOLD_S
 
         # Skip rendering when screen is off
         if not self._should_render:
           if PC:
             rl.poll_input_events()
-          time.sleep(1 / self._target_fps)
+          time.sleep(1 / getattr(self, "_runtime_fps", self._target_fps))
           yield False
           continue
 
@@ -1239,8 +1294,8 @@ class GuiApplication:
       else:
         cloudlog.error(f"raylib: Unknown level {log_level}: {text_str}")
 
-    # ensure we get all the logs forwarded to us
-    rl.set_trace_log_level(rl.TraceLogLevel.LOG_DEBUG)
+    # 에셋 로드 단위 DEBUG 로그 폭주를 막고 경고·오류만 전달한다.
+    rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
 
     # Store callback reference
     self._trace_log_callback = trace_log_callback
@@ -1248,16 +1303,23 @@ class GuiApplication:
 
   def _monitor_fps(self):
     fps = rl.get_fps()
+    runtime_fps = getattr(self, "_runtime_fps", self._target_fps)
 
     # Log FPS drop below threshold at regular intervals
-    if fps < self._target_fps * FPS_DROP_THRESHOLD:
+    if _IS_MICI and self._display_paced and runtime_fps == 60:
+      warn_threshold = _MICI_DISPLAY_PACED_FPS_WARN
+      warn_label = _MICI_DISPLAY_PACED_FPS_WARN
+    else:
+      warn_threshold = runtime_fps * FPS_DROP_THRESHOLD
+      warn_label = runtime_fps
+    if fps < warn_threshold:
       current_time = time.monotonic()
       if current_time - self._last_fps_log_time >= FPS_LOG_INTERVAL:
-        cloudlog.warning(f"FPS dropped below {self._target_fps}: {fps}")
+        cloudlog.warning(f"FPS dropped below {warn_label}: {fps}")
         self._last_fps_log_time = current_time
 
     # Strict mode: terminate UI if FPS drops too much
-    if STRICT_MODE and fps < self._target_fps * FPS_CRITICAL_THRESHOLD:
+    if STRICT_MODE and fps < runtime_fps * FPS_CRITICAL_THRESHOLD:
       cloudlog.error(f"FPS dropped critically below {fps}. Shutting down UI.")
       self.close_ffmpeg()
       os._exit(1)
