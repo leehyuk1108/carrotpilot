@@ -372,11 +372,6 @@
                 "AutoOvertakeCooldown",
                 "BlinkerLatchedTurn",
                 "LaneChangeLeverWait",
-                "AutoBlinkerControl",
-                "ManualLaneChangeIndicator",
-                "ManualTurnIndicator",
-                "ModelDesireIndicator",
-                "ModelPathIndicator",
                 "TunnelLaneChangeHold",
                 "RoundaboutLaneChangeHold",
                 "CenterlineReturnGuard"
@@ -396,6 +391,19 @@
                 "AutoTurnControlRightLaneChange",
                 "WideTurnGuide",
                 "HiPassGuide"
+              ]
+            },
+            {
+              "id": "STEER_EXTERNAL_BOARD",
+              "ko": "외부보드",
+              "en": "External Board",
+              "zh": "外接模块",
+              "params": [
+                "AutoBlinkerControl",
+                "ManualLaneChangeIndicator",
+                "ManualTurnIndicator",
+                "ModelDesireIndicator",
+                "ModelPathIndicator"
               ]
             }
           ]
