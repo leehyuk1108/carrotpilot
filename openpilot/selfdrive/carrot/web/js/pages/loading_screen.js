@@ -13,8 +13,8 @@
     return x * x * x * (10 - 15 * x + 6 * x * x);
   };
   const glyphs = [
-    [2, 48, -80.57, -15.20], [54, 42, -50.86, -9.60], [100, 48, -21.80, -3.65],
-    [54, 42, 8.33, 2.02], [152, 40, 35.48, 7.15], [196, 20, 58.13, 11.15], [152, 40, 82.49, 15.50],
+    [4, 96, -152.02, -24.66], [108, 84, -95.96, -15.57], [200, 96, -41.13, -5.93],
+    [108, 84, 15.72, 3.28], [304, 80, 66.94, 11.60], [392, 40, 109.68, 18.09], [304, 80, 155.64, 25.16],
   ];
 
   function sequence(ctx, image, prefs, t, progress, complete) {
@@ -27,9 +27,9 @@
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, 536, 240);
     if (complete || !prefs.welcome) {
-      quad(0, 0, 424, 88, 162, 63, 212, 44, 1);
-      quad(228, 196, 208, 12, 164, 141, 208, 6, .16);
-      quad(228, 196, 208, 12, 164, 141, 208, 6, .96);
+      quad(0, 0, 800, 168, 68, 46, 400, 84, 1);
+      quad(448, 348, 340, 16, 98, 147, 340, 8, .16);
+      quad(448, 348, 340, 16, 98, 147, 340, 8, .96);
       return;
     }
     const full = smooth((t - 1.56) / .24);
@@ -38,42 +38,42 @@
       const wordOp = smooth(t / .38) * (1 - full) * (1 - lock);
       if (wordOp >= .004) {
         const c = quint((t - .14) / .94);
-        const sc = .4274 + (.1460 - .4274) * c, cy = 86 + (79.75 - 86) * c, dh = 54 * sc;
+        const sc = .4032 + (.1160 - .4032) * c, cy = 88 + (78.5 - 88) * c, dh = 108 * sc;
         for (const [sx, sw, dx0, dx1] of glyphs) {
           const dw = sw * sc, cx = 268 + dx0 + (dx1 - dx0) * c;
-          quad(sx, 182, sw, 54, cx - dw * .5, cy - dh * .5, dw, dh, wordOp);
+          quad(sx, 344, sw, 108, cx - dw * .5, cy - dh * .5, dw, dh, wordOp);
         }
       }
-      if (lock >= .004) quad(228, 214, 76, 19, 249, 75, 38, 9.5, lock * (1 - full));
+      if (lock >= .004) quad(448, 376, 144, 36, 232, 69, 72, 18, lock * (1 - full));
       if (t > .94) {
         const wave = (t - .94) / .72, wingFade = 1 - full;
-        for (let i = 0; i < 22; i++) {
-          const v = i / 21, op = smooth((wave * 1.45 - v * .65) / .55) * wingFade;
-          if (op >= .004) quad(0, 90 + i * 4, 424, 4, 162, 63 + i * 2, 212, 2, op);
+        for (let i = 0; i < 28; i++) {
+          const v = i / 27, op = smooth((wave * 1.45 - v * .65) / .55) * wingFade;
+          if (op >= .004) quad(0, 172 + i * 6, 800, 6, 68, 46 + i * 3, 400, 3, op);
         }
       }
     }
-    if (full >= .004) quad(0, 0, 424, 88, 162, 63, 212, 44, full);
+    if (full >= .004) quad(0, 0, 800, 168, 68, 46, 400, 84, full);
     const barIn = smooth((t - 1.46) / .34);
     if (barIn < .004) return;
-    quad(228, 196, 208, 12, 164, 141, 208, 6, .16 * barIn);
+    quad(448, 348, 340, 16, 98, 147, 340, 8, .16 * barIn);
     if (!prefs.progress || t < 2.28) {
       const cycle = (Math.max(0, t - 1.50) / 1.80) % 1;
       const split = .78 / 1.80;
       const head = cycle < split ? quint(cycle / split) : 1;
       const tail = cycle < split ? 0 : quint((cycle - split) / (1 - split));
-      const w = 208 * Math.max(0, head - tail);
-      if (w >= .4) quad(228, 196, 208, 12, 164 + 208 * tail, 141, w, 6, .96 * barIn);
+      const w = 340 * Math.max(0, head - tail);
+      if (w >= .4) quad(448, 348, 340, 16, 98 + 340 * tail, 147, w, 8, .96 * barIn);
       return;
     }
     let intensity = .96;
     if (t < 2.70) {
       const mix = smooth((t - 2.28) / .42);
-      quad(228, 196, 208, 12, 164, 141, 208, 6, .96 * (1 - mix));
+      quad(448, 348, 340, 16, 98, 147, 340, 8, .96 * (1 - mix));
       intensity *= mix;
     }
-    const w = 208 * progress;
-    if (w >= .4) quad(228, 196, 208, 12, 164, 141, w, 6, intensity);
+    const w = 340 * progress;
+    if (w >= .4) quad(448, 348, 340, 16, 98, 147, w, 8, intensity);
   }
 
   // Same coordinates and timing as loading/art.py, using the bundled atlas.

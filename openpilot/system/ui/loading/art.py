@@ -11,13 +11,13 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 W, H = 536, 240
 SEQ_INTRO = 2.28
 SEQ_GLYPHS = (
-  (2, 48, -80.57, -15.20),
-  (54, 42, -50.86, -9.60),
-  (100, 48, -21.80, -3.65),
-  (54, 42, 8.33, 2.02),
-  (152, 40, 35.48, 7.15),
-  (196, 20, 58.13, 11.15),
-  (152, 40, 82.49, 15.50),
+  (4, 96, -152.02, -24.66),
+  (108, 84, -95.96, -15.57),
+  (200, 96, -41.13, -5.93),
+  (108, 84, 15.72, 3.28),
+  (304, 80, 66.94, 11.60),
+  (392, 40, 109.68, 18.09),
+  (304, 80, 155.64, 25.16),
 )
 
 
@@ -80,9 +80,9 @@ class LoadingArt:
 
   def _sequence(self, t, progress, complete):
     if complete or not self.opts.welcome:
-      self.blit(0, 0, 424, 88, 162.0, 63.0, 1.0, False, 212.0, 44.0)
-      self.blit(228, 196, 208, 12, 164.0, 141.0, 0.16, False, 208.0, 6.0)
-      self.blit(228, 196, 208, 12, 164.0, 141.0, 0.96, False, 208.0, 6.0)
+      self.blit(0, 0, 800, 168, 68.0, 46.0, 1.0, False, 400.0, 84.0)
+      self.blit(448, 348, 340, 16, 98.0, 147.0, 0.16, False, 340.0, 8.0)
+      self.blit(448, 348, 340, 16, 98.0, 147.0, 0.96, False, 340.0, 8.0)
       return
     full = smooth((t - 1.56) / 0.24)
     if full < 1.0:
@@ -90,29 +90,29 @@ class LoadingArt:
       word_op = smooth(t / 0.38) * (1.0 - full) * (1.0 - lock)
       if word_op >= 0.004:
         c = quint((t - 0.14) / 0.94)
-        sc = 0.4274 + (0.1460 - 0.4274) * c
-        cy = 86.0 + (79.75 - 86.0) * c
-        dh = 54.0 * sc
+        sc = 0.4032 + (0.1160 - 0.4032) * c
+        cy = 88.0 + (78.5 - 88.0) * c
+        dh = 108.0 * sc
         for sx, sw, dx0, dx1 in SEQ_GLYPHS:
           dw = sw * sc
           cx = 268.0 + dx0 + (dx1 - dx0) * c
-          self.blit(sx, 182, sw, 54, cx - dw * 0.5, cy - dh * 0.5, word_op, False, dw, dh)
+          self.blit(sx, 344, sw, 108, cx - dw * 0.5, cy - dh * 0.5, word_op, False, dw, dh)
       if lock >= 0.004:
-        self.blit(228, 214, 76, 19, 249.0, 75.0, lock * (1.0 - full), False, 38.0, 9.5)
+        self.blit(448, 376, 144, 36, 232.0, 69.0, lock * (1.0 - full), False, 72.0, 18.0)
       if t > 0.94:
         wave = (t - 0.94) / 0.72
         wing_fade = 1.0 - full
-        for i in range(22):
-          v = i / 21.0
+        for i in range(28):
+          v = i / 27.0
           op = smooth((wave * 1.45 - v * 0.65) / 0.55) * wing_fade
           if op >= 0.004:
-            self.blit(0, 90 + i * 4, 424, 4, 162.0, 63.0 + i * 2.0, op, False, 212.0, 2.0)
+            self.blit(0, 172 + i * 6, 800, 6, 68.0, 46.0 + i * 3.0, op, False, 400.0, 3.0)
     if full >= 0.004:
-      self.blit(0, 0, 424, 88, 162.0, 63.0, full, False, 212.0, 44.0)
+      self.blit(0, 0, 800, 168, 68.0, 46.0, full, False, 400.0, 84.0)
     bar_in = smooth((t - 1.46) / 0.34)
     if bar_in < 0.004:
       return
-    self.blit(228, 196, 208, 12, 164.0, 141.0, 0.16 * bar_in, False, 208.0, 6.0)
+    self.blit(448, 348, 340, 16, 98.0, 147.0, 0.16 * bar_in, False, 340.0, 8.0)
     if progress is None or t < SEQ_INTRO:
       cycle = ((max(0.0, t - 1.50)) / 1.80) % 1.0
       if cycle < (0.78 / 1.80):
@@ -121,20 +121,20 @@ class LoadingArt:
       else:
         head = 1.0
         tail = quint((cycle - (0.78 / 1.80)) / (1.02 / 1.80))
-      w = 208.0 * max(0.0, head - tail)
+      w = 340.0 * max(0.0, head - tail)
       if w >= 0.4:
-        self.blit(228, 196, 208, 12, 164.0 + 208.0 * tail, 141.0, 0.96 * bar_in, False, w, 6.0)
+        self.blit(448, 348, 340, 16, 98.0 + 340.0 * tail, 147.0, 0.96 * bar_in, False, w, 8.0)
       return
     p = max(0, min(progress, 100)) * 0.01
     if SEQ_INTRO <= t < SEQ_INTRO + 0.42:
       mix = smooth((t - SEQ_INTRO) / 0.42)
-      self.blit(228, 196, 208, 12, 164.0, 141.0, 0.96 * (1.0 - mix), False, 208.0, 6.0)
+      self.blit(448, 348, 340, 16, 98.0, 147.0, 0.96 * (1.0 - mix), False, 340.0, 8.0)
       intensity = 0.96 * mix
     else:
       intensity = 0.96
-    w = 208.0 * p
+    w = 340.0 * p
     if w >= 0.4:
-      self.blit(228, 196, 208, 12, 164.0, 141.0, intensity, False, w, 6.0)
+      self.blit(448, 348, 340, 16, 98.0, 147.0, intensity, False, w, 8.0)
 
   def _lights(self, t, progress, complete):
     # Right half of the background and lamps, mirrored on the GPU.

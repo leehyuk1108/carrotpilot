@@ -76,7 +76,7 @@ def theme_for(key: str) -> Theme | None:
     if not isinstance(name, str) or not name.isprintable() or not name.strip() or len(name) > 40 or style not in ("lights", "fade", "sequence"):
       return None
     bg = directory / "boot.png"
-    sheets = {"lights": ("light.png", 268, 420), "sequence": ("sequence.png", 448, 240)}
+    sheets = {"lights": ("light.png", 268, 420), "sequence": ("sequence.png", 800, 456)}
     preview = directory / sheets[style][0] if style in sheets else bg
     if not _png(bg, 536, 268) or (style in sheets and not _png(preview, *sheets[style][1:])):
       return None
