@@ -616,14 +616,14 @@ class GuiApplication:
   def runtime_fps(self):
     return self._runtime_fps
 
-  def set_engaged_throttle(self, engaged: bool, urgent: bool = False) -> None:
+  def set_engaged_throttle(self, engaged: bool) -> None:
     if not _IS_MICI or self._target_fps != 60 or OFFSCREEN:
       return
     now = time.monotonic()
     if self._mouse_events or self._last_mouse_event.left_down:
       self._touch_boost_until = now + _TOUCH_BOOST_HOLD_S
     recording = self._record_enabled or RECORD
-    throttle = engaged and not urgent and not recording and now >= self._touch_boost_until
+    throttle = engaged and not recording and now >= self._touch_boost_until
     desired = _ENGAGED_CRUISE_FPS if throttle else 60
     if desired != self._runtime_fps:
       self._runtime_fps = desired

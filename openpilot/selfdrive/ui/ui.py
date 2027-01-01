@@ -40,9 +40,7 @@ def main():
 
   for rendered in gui_app.render():
     ui_state.update()
-    ss, cs = ui_state.sm["selfdriveState"], ui_state.sm["carState"]
-    urgent = ss.alertSize.raw != 0 or ss.alertHudVisual.raw != 0 or cs.leftBlindspot or cs.rightBlindspot
-    gui_app.set_engaged_throttle(ui_state.engaged, urgent)
+    gui_app.set_engaged_throttle(ui_state.engaged)
     scheduler.update(ui_state.started)
     if rendered:
       impact_prompt.render()

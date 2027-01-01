@@ -115,40 +115,38 @@ def test_mici_engaged_throttle_and_instant_60hz_boost():
   )
 
   # 1. 오프로드 및 비인게이지 상태에서는 60 Hz 디스플레이 동기화 유지 (불필요한 set_target_fps 호출 없음)
-  set_throttle(app, engaged=False, urgent=False)
+  set_throttle(app, engaged=False)
   assert app._runtime_fps == 60 and app._display_paced is True and fps_calls == []
 
-  # 2. 평온한 인게이지 순항 시 20 FPS로 하향되며 거짓 FPS 저하 경고가 발생하지 않음
-  set_throttle(app, engaged=True, urgent=False)
+  # 2. 인게이지 주행 시 20 FPS로 하향되며 거짓 FPS 저하 경고가 발생하지 않음
+  set_throttle(app, engaged=True)
   assert app._runtime_fps == 20 and app._display_paced is False and fps_calls == [20]
   current_fps[0] = 20
   now[0] = 16.0
   monitor(app)
   assert warnings == []
 
-  # 3. 인게이지 중 경고 또는 후측방(BSD) 감지 시 즉시 60 Hz로 복귀 (set_target_fps(0))
-  set_throttle(app, engaged=True, urgent=True)
-  assert app._runtime_fps == 60 and app._display_paced is True and fps_calls == [20, 0]
-
-  # 4. 경고 해제 시 다시 20 FPS로 복귀
-  set_throttle(app, engaged=True, urgent=False)
-  assert app._runtime_fps == 20 and fps_calls == [20, 0, 20]
-
-  # 5. 인게이지 중 화면 터치 시 즉시 60 Hz로 부스트되고 손을 뗀 뒤 1.5초간 유지됨
+  # 3. 인게이지 중 화면 터치 시 즉시 60 Hz로 부스트되고 손을 뗀 뒤 1.5초간 유지됨
   app._mouse_events = [object()]
-  set_throttle(app, engaged=True, urgent=False)
-  assert app._runtime_fps == 60 and fps_calls == [20, 0, 20, 0]
+  set_throttle(app, engaged=True)
+  assert app._runtime_fps == 60 and app._display_paced is True and fps_calls == [20, 0]
   app._mouse_events = []
   now[0] += 1.0
-  set_throttle(app, engaged=True, urgent=False)
+  set_throttle(app, engaged=True)
   assert app._runtime_fps == 60  # 1.5초 유지 구간 내에서는 60 Hz 유지
   now[0] += 0.6
-  set_throttle(app, engaged=True, urgent=False)
+  set_throttle(app, engaged=True)
+  assert app._runtime_fps == 20 and fps_calls == [20, 0, 20]
+
+  # 4. 인게이지 해제 시 즉시 60 Hz로 복귀
+  set_throttle(app, engaged=False)
+  assert app._runtime_fps == 60 and app._display_paced is True and fps_calls == [20, 0, 20, 0]
+  set_throttle(app, engaged=True)
   assert app._runtime_fps == 20 and fps_calls == [20, 0, 20, 0, 20]
 
-  # 6. 화면 녹화 활성 시 캡처 주기 유지를 위해 60 Hz 유지
+  # 5. 화면 녹화 활성 시 캡처 주기 유지를 위해 60 Hz 유지
   app._record_enabled = True
-  set_throttle(app, engaged=True, urgent=False)
+  set_throttle(app, engaged=True)
   assert app._runtime_fps == 60 and fps_calls[-1] == 0
 
 
