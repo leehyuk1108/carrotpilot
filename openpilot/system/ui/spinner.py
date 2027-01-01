@@ -8,6 +8,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.network_info import start_ip_monitor, label_with_port
 from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, gui_app
+from openpilot.system.ui.loading.options import read_profile
 from openpilot.system.ui.widgets import Widget
 
 # Constants
@@ -59,7 +60,7 @@ ETA_KO_MINUTES = "약 {}분 남음"
 # glyphs taken from the strings themselves, so a new word cannot miss its letters
 BASE_CODEPOINTS = (set(range(0x20, 0x7F)) | set(range(0xA0, 0x180)) | set(range(0x2010, 0x2028)) |
                    set(map(ord, "→←↑↓✓×")))
-ETA_CODEPOINTS = sorted(BASE_CODEPOINTS | set(map(ord, ETA_KO_ESTIMATING + ETA_KO_UNDER_MINUTE + ETA_KO_MINUTES)))
+ETA_CODEPOINTS = sorted(set(map(ord, "시스템 시작 중")) | BASE_CODEPOINTS | set(map(ord, ETA_KO_ESTIMATING + ETA_KO_UNDER_MINUTE + ETA_KO_MINUTES)))
 
 
 def clamp(value, min_value, max_value):
@@ -152,9 +153,18 @@ def wrap_lines(text: str, font: rl.Font, font_size: float, max_width: float, max
 class Spinner(Widget):
   def __init__(self):
     super().__init__()
+    self.art = None
+    self.showing_eta = False
+    self._profile = read_profile()
+    if self._profile.design != "stock" and (gui_app.width, gui_app.height) == (536, 240):
+      try:
+        from openpilot.system.ui.loading.art import LoadingArt
+        self.art = LoadingArt(self._profile)
+      except Exception:
+        cloudlog.exception("Loading art unavailable; using stock loading screen")
     self._word_w = round(gui_app.width * WORDMARK_WIDTH_RATIO)
     self._word_h = round(self._word_w / WORDMARK_ASPECT)
-    self._wordmark = gui_app.texture(WORDMARK, self._word_w, self._word_h)
+    self._wordmark = None if self.art else gui_app.texture(WORDMARK, self._word_w, self._word_h)
     self._t = 0.0
     self._progress: int | None = None
     self._lines: list[str] = []
@@ -169,12 +179,22 @@ class Spinner(Widget):
     if text.isdigit():
       self._progress = clamp(int(text), 0, 100)
       return
-    if text.startswith(ETA_PREFIX):
+    self.showing_eta = text.startswith(ETA_PREFIX)
+    if self.showing_eta:
       text = eta_text(text[len(ETA_PREFIX):], korean=self._text_font.ok)
     self._text_font.cover(text)
     self._lines = wrap_lines(text, self._font(), TEXT_SIZE * FONT_SCALE, gui_app.width - 2 * MARGIN_H, TEXT_MAX_LINES)
 
   def _render(self, rect: rl.Rectangle):
+    if self.art is not None:
+      try:
+        self.art.render(self, label_with_port(RECOVERY_PORT))
+        return
+      except Exception:
+        rl.unload_texture(self.art.tex)
+        self.art = None
+        cloudlog.exception("Loading art render failed; falling back to stock")
+        self._wordmark = gui_app.texture(WORDMARK, self._word_w, self._word_h)
     draw_text_ex = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
 
     # Recovery address at top-centre, small and grey so the wordmark leads.
@@ -195,12 +215,12 @@ class Spinner(Widget):
 
     line = rl.Rectangle(round(center_x - word_w / 2.0), round(line_y), word_w, LINE_HEIGHT_PX)
     rl.draw_rectangle_rounded(line, 1, 10, DARKGRAY)
-    if self._progress is not None:
+    if self._profile.progress and self._progress is not None:
       # The same line is the progress bar.
       fill = rl.Rectangle(line.x, line.y, line.width * self._progress / 100.0, line.height)
       if fill.width > 0:
         rl.draw_rectangle_rounded(fill, 1, 10, rl.WHITE)
-    else:
+    elif self._profile.progress:
       self._t = (self._t + rl.get_frame_time()) % FLOW_PERIOD_S
       seg_w = line.width * FLOW_SEGMENT_RATIO
       phase = (1.0 - math.cos(2.0 * math.pi * self._t / FLOW_PERIOD_S)) / 2.0  # eases at both ends
@@ -210,6 +230,8 @@ class Spinner(Widget):
     # Text: one quiet style, centred under the line.
     text_size_px = TEXT_SIZE * FONT_SCALE
     y = line.y + LINE_HEIGHT_PX + TEXT_GAP
+    if not self._profile.progress and self.showing_eta:
+      return
     for text_line in self._lines:
       size = rl.measure_text_ex(font, text_line, text_size_px, 0.0)
       draw_text_ex(font, text_line, rl.Vector2(round(center_x - size.x / 2.0), round(y)), text_size_px, 0.0, TEXT_COLOR)
@@ -231,16 +253,16 @@ def _read_stdin():
 
 
 def main():
-  # The source-build spinner starts before SCons has generated every font atlas.
-  # Loading only these fonts avoids generating the large CJK atlases in parallel
-  # with the build.
+  # Theme startup and ordinary, standalone build spinners have different lifetimes.
+  if len(sys.argv) == 3 and sys.argv[1] == "--loading-boot":
+    from openpilot.system.ui.loading.session import run
+    run(sys.argv[2], Spinner)
+    return
   gui_app.init_window("Spinner", font_weights=(FontWeight.NORMAL, FontWeight.PRETENDARD))
   spinner = Spinner()
   for _ in gui_app.render():
-    text_list = _read_stdin()
-    for text in text_list:
+    for text in _read_stdin():
       spinner.set_text(text)
-
     spinner.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
 
 

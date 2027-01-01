@@ -288,33 +288,8 @@ function show_agnos_update_failure {
 # An AGNOS update brings comma's back for one boot; the next start puts ours again. Never blocks startup.
 # To get comma's back: touch /data/hlpilot/keep-comma-logo, then copy /data/hlpilot/bg.comma.png over it the same way.
 function apply_hlpilot_boot_logo {
-  local logo="$DIR/openpilot/selfdrive/assets/hlpilot_boot_bg.png"
-  local target="/usr/comma/bg.png"
-  local was_ro=0
-
-  [ -f "$logo" ] && [ -f "$target" ] || return 0
-  [ -f /data/hlpilot/keep-comma-logo ] && return 0
-  cmp -s "$logo" "$target" && return 0
-
-  mkdir -p /data/hlpilot || return 0
-  [ -f /data/hlpilot/bg.comma.png ] || cp "$target" /data/hlpilot/bg.comma.png || return 0
-
-  [ "$(findmnt -n -o OPTIONS / | cut -d, -f1)" = "ro" ] && was_ro=1
-  if [ "$was_ro" = "1" ] && ! sudo mount -o rw,remount /; then
-    echo "HLPilot boot logo: could not remount / read-write"
-    return 0
-  fi
-  if sudo cp "$logo" "$target.new" && sudo chmod 644 "$target.new" && sudo mv -f "$target.new" "$target"; then
-    sync
-    echo "HLPilot boot logo installed"
-  else
-    sudo rm -f "$target.new"
-    echo "HLPilot boot logo: copy failed"
-  fi
-  if [ "$was_ro" = "1" ]; then
-    sudo mount -o ro,remount / || echo "HLPilot boot logo: / stayed read-write until reboot"
-  fi
-  return 0
+  local logo="${loading_logo:-$DIR/openpilot/selfdrive/assets/hlpilot_boot_bg.png}"
+  bash "$DIR/openpilot/system/ui/loading/boot_logo.sh" "$logo" || echo "HLPilot boot logo unchanged"
 }
 
 # The updater UI and its failure screen import the hardware layer, which needs pyserial. A fresh install (setup URL or
@@ -545,7 +520,7 @@ function prepare_big_model_if_needed {
     return
   fi
 
-  if ! flock /tmp/big_model_update.lock python3 -m openpilot.selfdrive.modeld.big_model --prepare-for-startup --retry-network; then
+  if ! HL_BOOT_PIPE="${welcome_pipe:-}" flock /tmp/big_model_update.lock python3 -m openpilot.selfdrive.modeld.big_model --prepare-for-startup --retry-network; then
     echo "Selected eGPU model preparation failed; using the internal model this boot."
     export CARROT_BIG_MODEL_STARTUP_FAILED=1
     return
@@ -744,7 +719,43 @@ function run_startup_command {
   return "${PIPESTATUS[0]}"
 }
 
+function end_loading_screen {
+  # The launcher owns a per-boot FIFO. The only reader is our loading window.
+  local pid="${welcome_pid:-}" dir="${welcome_dir:-}" owns=0
+  if [[ "$dir" == /tmp/hl-boot-???????? && -p "$dir/input" ]]; then
+    if [[ "$pid" =~ ^[1-9][0-9]*$ && /proc/$pid/fd/0 -ef "$dir/input" ]]; then
+      owns=1
+    fi
+    # Never wait for animation in the launcher. The child finishes one sweep and
+    # retires before another display can paint. Failure always closes it immediately.
+    if (( owns )) && [[ "${1:-}" == success ]] && : > "$dir/finish"; then
+      printf 'build complete pid=%s\n' "$pid" >> /tmp/hlpilot-welcome.log
+      return 0
+    fi
+    unlink "$dir/finish" 2>/dev/null || true
+    unlink "$dir/input" 2>/dev/null || true
+    if (( owns )); then
+      # Only signal our own child. PPid is a separate field in status.
+      local key value rest ppid=""
+      if [ -r "/proc/$pid/status" ]; then
+        while read -r key value rest; do
+          if [ "$key" = "PPid:" ]; then ppid="$value"; break; fi
+        done 2>/dev/null < "/proc/$pid/status"
+      fi
+      if [ "$ppid" = "$BASHPID" ]; then
+        kill -KILL "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+      fi
+    fi
+    rmdir "$dir" 2>/dev/null || true
+    printf 'display handoff pid=%s owner=%s\n' "$pid" "$owns" >> /tmp/hlpilot-welcome.log
+  fi
+  welcome_pid=""
+  welcome_dir=""
+}
+
 function show_startup_failure {
+  end_loading_screen
   local reason="$1"
   # No build/manager can still hold the checkout when the update button runs.
   flock -u 9
@@ -843,8 +854,12 @@ function launch {
     start_carrot_recovery
   )
 
-  # hardware specific init
+  # Read only validated, bundled art. Params isn't built yet.
+  local loading_logo=""
   if [ -f /AGNOS ]; then
+    if [ -f /data/hlpilot/loading/v3/config ]; then
+      loading_logo="$(python3 -B "$DIR/openpilot/system/ui/loading/options.py")" || loading_logo=""
+    fi
     if ! agnos_init; then
       flock -u 9
       while true; do sleep 1; done
@@ -878,6 +893,13 @@ function launch {
 
   # Build Params before any long-running carrot service imports it.
   boot_mark "params build"
+  local welcome_pid="" welcome_dir=""
+  if [ -n "$loading_logo" ] && \
+     welcome_dir="$(mktemp -d /tmp/hl-boot-XXXXXXXX)" && mkfifo -m 600 "$welcome_dir/input"; then
+    local welcome_pipe="$welcome_dir/input"
+    python3 -B "$DIR/openpilot/system/ui/spinner.py" --loading-boot "$welcome_dir" 9>&- 0<>"$welcome_pipe" >/tmp/hlpilot-welcome.log 2>&1 &
+    welcome_pid=$!
+  fi
   if ! run_startup_command bash "$DIR/scripts/ensure_params_build.sh"; then
     echo "Params registry build failed, not starting openpilot."
     show_startup_failure "Params registry build failed"
@@ -924,7 +946,7 @@ function launch {
     echo "Sources, OS and build outputs unchanged since the last successful build; SCons skipped."
   elif [ "$FORCE_REBUILD" = "1" ] || [ ! -f $DIR/prebuilt ]; then
     rm -f "$BUILD_STAMP"
-    if ! run_startup_command ./build.py; then
+    if ! HL_BOOT_PIPE="${welcome_pipe:-}" run_startup_command ./build.py; then
       echo "openpilot build failed, not starting manager."
       show_startup_failure "openpilot build failed"
     fi
@@ -943,6 +965,7 @@ function launch {
     echo "Native Params still do not match this checkout; not starting manager."
     show_startup_failure "Native Params do not match this checkout"
   fi
+  end_loading_screen success
   start_big_model_update
   boot_mark "manager"
   if ! run_startup_command start_manager; then

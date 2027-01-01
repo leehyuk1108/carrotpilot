@@ -1,4 +1,5 @@
 import os
+import stat
 import subprocess
 import sys
 
@@ -11,6 +12,16 @@ class Spinner:
   def __init__(self):
     self.spinner_proc = None
     self._start_attempts = 0
+    self._boot_fd = None
+    # A private FIFO exists only while the loader owns the display.
+    path = os.getenv('HL_BOOT_PIPE', '')
+    if path.startswith('/tmp/hl-boot-') and path.endswith('/input'):
+      try:
+        if stat.S_ISFIFO(os.lstat(path).st_mode):
+          self._boot_fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+          return
+      except OSError:
+        pass
     self._start()
 
   def _start(self) -> bool:
@@ -70,6 +81,13 @@ class Spinner:
 
   def update(self, spinner_text: str) -> bool:
     payload = spinner_text.encode('utf8') + b"\n"
+    if self._boot_fd is not None:
+      try:
+        return os.write(self._boot_fd, payload[:4095].rstrip(b"\n") + b"\n") > 0
+      except BlockingIOError:
+        return False  # never block the build for a progress update
+      except OSError:
+        self.close()  # reader died: start the normal standalone spinner
     if not self._ensure_running():
       return False
 
@@ -92,6 +110,9 @@ class Spinner:
     return self.update(str(round(100 * cur / total)))
 
   def close(self):
+    if self._boot_fd is not None:
+      os.close(self._boot_fd)
+      self._boot_fd = None
     self._stop_process()
 
   def __del__(self):

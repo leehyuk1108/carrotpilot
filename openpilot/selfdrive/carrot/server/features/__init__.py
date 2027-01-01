@@ -12,6 +12,7 @@ from . import (
   intro,
   jetson_setup,
   lowcan,
+  loading_screen,
   navigation,
   obd_devices,
   obd_diag,
@@ -60,6 +61,7 @@ def register_all(app: web.Application) -> None:
   ws.register(app)
   viz_can.register(app)
   settings.register(app)
+  loading_screen.register(app)
   params.register(app)
   obd_devices.register(app)
   obd_diag.register(app)

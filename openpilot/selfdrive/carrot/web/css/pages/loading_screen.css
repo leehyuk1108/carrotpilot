@@ -1,0 +1,19 @@
+.hl-load {margin:20px 0 38px;--hl-tint:var(--accent,#db9c66)}
+.hl-load .hl-body {display:block;overflow:hidden;padding:0}
+.hl-load .hl-view {display:flex;flex-direction:column;align-items:center;background:#060709;padding:10px 10px 14px}
+.hl-load canvas {display:block;width:min(100%,480px);height:auto;aspect-ratio:536/240}
+.hl-load button {border-radius:11px;border:1px solid transparent;background:transparent;color:inherit;padding:9px 13px;font:inherit;font-size:13px;font-weight:650;line-height:1.25;cursor:pointer;min-height:38px;touch-action:manipulation}
+.hl-load button:focus-visible {outline:2px solid var(--hl-tint);outline-offset:2px}
+.hl-load button:disabled {opacity:.5;cursor:default}
+.hl-load button.hl-preview {color:#ededee;background:#181b20;border-color:#36383d;min-height:34px;padding:7px 18px;border-radius:24px}
+.hl-load .hl-row,.hl-load .hl-actions {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px;padding:14px 16px}
+.hl-load .hl-row {font-size:14px;font-weight:650;border-bottom:1px solid #83889433}
+.hl-load [hidden] {display:none!important}
+.hl-load .hl-segment {display:flex;flex-wrap:wrap;max-width:100%;background:#858b9617;border:1px solid #858b9655;padding:2px;border-radius:12px;margin-left:auto}
+.hl-load .hl-segment button {overflow-wrap:anywhere;min-width:0;padding:7px 12px;min-height:34px;border-radius:9px}
+.hl-load .hl-segment button[aria-pressed=true],.hl-load .hl-apply:not(:disabled) {color:#25170e;background:#e9ad78}
+.hl-load .hl-help,.hl-load .hl-msg {font-size:13px;font-weight:450;line-height:1.58;word-break:keep-all;padding:12px 16px 0;margin:0;opacity:.8}
+.hl-load .hl-msg {padding:0 16px 16px}
+.hl-load .hl-actions button {background:#858b9617;border:1px solid #858b9655}
+@media(max-width:480px){.hl-load .hl-segment button{padding:7px 10px}.hl-load .hl-row,.hl-load .hl-actions{padding:12px}.hl-load .hl-row{font-size:13px}}
+@media(max-width:380px){.hl-load .hl-segment{margin:0;width:100%}.hl-load .hl-segment button{flex:1}}

@@ -159,6 +159,12 @@ On a fresh install, `Tools > Web Settings > Layout` starts with **Area 1 full sc
 
 ## Using the Settings screen
 
+### C4 loading screen
+
+Open **Display → Screen Style & Brightness → Loading screen**. **Original HLPilot** is the default. **HLPilot K8** lights up from the center outwards. Choose Slow, Normal or Fast, or turn off Welcome lights to show the fully lit image from the start.
+
+Select **Preview**, then **Save changes** while parked. The design takes effect on the next boot. **Auto** finishes the intro even after a quick build. A minimum time of 3, 5 or 10 seconds holds the last frame for the remaining time. Driving and alerts take priority. Build progress is visible by default. Hiding it leaves the build running.
+
 ### C4 display selection: new ui
 
 **Display → Screen Style & Brightness → new ui** (`NewUi`) takes 0 to 3 and defaults to 1 (0 before 2026-12-17). The default applies only to a device that has never stored a value, so a device that already stored 0 stays at 0. 0 is the Carrot UI, 1 is the Wayon/sunnypilot-style layout described below (called ON below), 2 is the clock face and 3 is the robot face. A previously enabled ON value stays as 1. On C3/C3X only 1 applies, showing the v10-nui screen described in "C3/C3X display" below.
@@ -297,7 +303,7 @@ The current `carrot_settings.json` contains **267 parameters**. The driver-monit
 |---|---:|---|
 | Driving | 163 | Start & Auto Cruise 11, Buttons & Presets 13, Steering 28, Lane Change & Auto Turn 13, Advanced Steering Tuning 20, Speed & Decel 31, Accel & Drive Mode 20, Gap & Lead Car 15, Stop & Resume 12 |
 | Vehicle | 25 | Vehicle Specs & Functions 13, Driver Monitor 4, Hyundai·Kia 8 |
-| Display | 19 | Screen Style & Brightness 3, On-screen Info 7, Path & Lane Display 9 |
+| Display | 19 | Screen Style & Brightness 3, On-screen Info 7, Path & Lane Display 9 · Separate [C4 loading screen](#c4-loading-screen) |
 | Connected devices | 44 | OBD & ESP32 board 13, External HUD 25, Navigation & Navdy 5, Remote Controller 1 (the OBD & ESP32 page appears on GM cars only) |
 | System | 15 | Sound & Alerts 6, Power, Recording & Hardware 9 |
 
