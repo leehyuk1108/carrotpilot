@@ -1,8 +1,12 @@
 """Wayon C4 presentation; all vehicle and alert decisions stay in their owners."""
+import time
+
 import pyray as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.selfdrive.ui.can_vnavi import CanVnavi
 from openpilot.selfdrive.ui.mici.onroad.blind_spot_indicators import BlindSpotIndicators
+from openpilot.selfdrive.ui.mici.onroad.can_vnavi_badge import draw_guidance
 from openpilot.selfdrive.ui.mici.onroad.deceleration_badge import DecelerationBadge, NooBadge, selected_deceleration
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.ui_state import UIStatus, ui_state
@@ -17,6 +21,7 @@ class WayonHud:
     self._deceleration_badge = DecelerationBadge()
     self._noo_badge = NooBadge()
     self._blind_spots = BlindSpotIndicators()
+    self._vnavi = CanVnavi()
     self._wheel = gui_app.texture("icons_mici/wheel.png", 50, 50)
     self._critical_wheel = gui_app.texture("icons_mici/wheel_critical.png", 50, 50)
     self._exclamation = gui_app.texture("icons_mici/exclamation_point.png", 9, 44)
@@ -29,6 +34,7 @@ class WayonHud:
     self._deceleration_badge.reset()
     self._noo_badge.reset()
     self._blind_spots.reset()
+    self._vnavi.reset()
     self._speed_alpha.x = self._wheel_alpha.x = self._wheel_y.x = 0
     self._torque_bar._torque_filter.x = self._torque_bar._torque_line_alpha_filter.x = 0
     self._torque_bar.lateral_active = False
@@ -71,6 +77,15 @@ class WayonHud:
 
     car_state = sm["carState"]
     badges_clear = bottom_clear and clear
+    if fresh and getattr(ui_state, 'vnavi_route_drive', False):
+      guide = self._vnavi.update(sm, ui_state.started_frame, time.monotonic())
+      if guide and badges_clear:
+        compact = any(getattr(ui_state, key, False) for key in (
+          'jetlink_badge', 'usbgpu_delivery_badge', 'usbgpu_recovery_badge', 'usbgpu_present',
+          'usbgpu_active', 'usbgpu_loading', 'usbgpu_startup_failed'))
+        draw_guidance(rect, hud._font_semi_bold, guide, compact)
+    else:
+      self._vnavi.reset()
     now = rl.get_time()
     deceleration = selected_deceleration(sm, ui_state.started_frame) if badges_clear else None
     self._deceleration_badge.draw(rect, hud._font_semi_bold, deceleration, now)

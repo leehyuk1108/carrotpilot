@@ -113,6 +113,8 @@ class UIState:
     self._new_ui_param = TimedSnapshotCache(0, lambda: new_ui_mode(self.params.get("NewUi")))
     # NewUiLeadInfo: the C4 new ui's relative speed and distance next to the lead (own cache, like NewUi above).
     self._lead_info_param = TimedSnapshotCache(True, lambda: self.params.get_bool("NewUiLeadInfo"))
+    self._vnavi_route_param = TimedSnapshotCache(False, lambda: self.params.get_bool("VNaviRouteDrive"))
+    self.vnavi_route_drive = False
     self.new_ui_mode: int = 0
     self.new_ui: bool = False
     self.clock_ui: bool = False
@@ -243,6 +245,7 @@ class UIState:
     self.always_on_dm = realtime_params.always_on_dm
     self._apply_new_ui_mode(self._new_ui_param.refresh(time.monotonic()))
     self.lead_info = bool(self._lead_info_param.refresh(time.monotonic()))
+    self.vnavi_route_drive = self.new_ui_mode == NEW_UI_WAYON and self._vnavi_route_param.refresh(time.monotonic())
 
   def _apply_new_ui_mode(self, mode: int) -> None:
     # 1-3 share the full-width NewUi layout; 2 and 3 replace the onroad view with a clock or a robot face.

@@ -47,6 +47,7 @@ def _navigation_update(monkeypatch, **overrides):
 
   class SubMaster(dict):
     alive = {"carState": True, "selfdriveState": True}
+    valid = alive.copy()
 
   sm = SubMaster(carState=CS, selfdriveState=SimpleNamespace(distanceTraveled=0.))
   sent = {}

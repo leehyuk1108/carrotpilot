@@ -29,7 +29,8 @@ def scene(monkeypatch):
       calls.append(('torque', rect))
   rl = NS(Rectangle=namedtuple('Rectangle', 'x y width height'), Vector2=namedtuple('Vector2', 'x y'),
           Color=namedtuple('Color', 'r g b a'), WHITE='white', BLANK='blank', get_time=lambda: now[0])
-  for name in ('draw_texture_pro', 'draw_texture_ex', 'draw_text_ex', 'draw_circle_gradient', 'draw_rectangle_rounded'):
+  for name in ('draw_texture_pro', 'draw_texture_ex', 'draw_text_ex', 'draw_circle_gradient', 'draw_rectangle_rounded',
+               'draw_rectangle_gradient_v', 'draw_rectangle_rounded_lines_ex', 'draw_line_ex', 'draw_ring', 'draw_triangle'):
     setattr(rl, name, lambda *args, name=name: calls.append((name, *args)))
   class SM(dict):
     valid = dict.fromkeys(('carState', 'selfdriveState', 'carControl', 'carrotMan', 'longitudinalPlan', 'modelV2'), True)
@@ -63,6 +64,11 @@ def scene(monkeypatch):
   bsm_module = importlib.util.module_from_spec(bsm_spec)
   monkeypatch.setitem(sys.modules, bsm_name, bsm_module)
   bsm_spec.loader.exec_module(bsm_module)
+  navi_name = 'openpilot.selfdrive.ui.mici.onroad.can_vnavi_badge'
+  navi_spec = importlib.util.spec_from_file_location(navi_name, ONROAD / 'can_vnavi_badge.py')
+  navi_module = importlib.util.module_from_spec(navi_spec)
+  monkeypatch.setitem(sys.modules, navi_name, navi_module)
+  navi_spec.loader.exec_module(navi_module)
   spec = importlib.util.spec_from_file_location('_new_ui_test', ONROAD / 'wayon_hud.py')
   module = importlib.util.module_from_spec(spec)
   spec.loader.exec_module(module)
@@ -75,6 +81,36 @@ def scene(monkeypatch):
 
 def texts(scene):
   return [call[2] for call in scene.calls if call[0] == 'draw_text_ex']
+
+
+@pytest.mark.parametrize('turn,label', [(1, '좌회전'), (2, '우회전'), (3, '왼쪽 분기'), (4, '오른쪽 분기'), (7, '유턴')])
+def test_can_card_only_current_maneuver_and_no_overlap(scene, turn, label):
+  s = scene
+  s.now[0] += 3
+  s.rect = s.module.rl.Rectangle(0, 0, 536, 240)
+  s.ui.vnavi_route_drive = True
+  vars(s.sm['carrotMan']).update(remote='', externalNavigationActive=False, externalNavigationSource='network')
+  vars(s.cs).update(canValid=True, canTimeout=False, vehicleNaviCurveRouteActive=True, vehicleNaviCurveRouteState=1,
+                    gearShifter='drive', vehicleNaviTurnDistanceUnconfirmed=False, vehicleNaviTurnSource=1,
+                    vehicleNaviTurnInfo=turn, vehicleNaviTurnDistance=497., vehicleNaviTurnNextDistance=300.)
+  for compact in (False, True):
+    s.calls.clear()
+    s.ui.jetlink_badge = ('JetLink', 'active') if compact else None
+    s.renderer.draw(s.rect, s.hud)
+    assert texts(s) == ['497', 'm', label]
+    box = next(c[1] for c in s.calls if c[0] == 'draw_rectangle_rounded')
+    assert box.x >= 340 and box.y >= (54 if compact else 10) and box.y + box.height < 100
+    a, b, c = next(call[1:4] for call in s.calls if call[0] == 'draw_triangle')
+    assert (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y) < 0
+  for obj, key, val in ((s.ui, 'vnavi_route_drive', False), (s.hud, '_status_timer_visible', True),
+                        (s.hud, '_show_wheel_critical', True), (s.hud, '_can_draw_top_icons', False),
+                        (s.sm['carrotMan'], 'externalNavigationActive', True)):
+    old = getattr(obj, key)
+    setattr(obj, key, val)
+    s.calls.clear()
+    s.renderer.draw(s.rect, s.hud)
+    assert label not in texts(s)
+    setattr(obj, key, old)
 
 
 def test_max_is_temporary_and_uses_real_selected_speed(scene):
