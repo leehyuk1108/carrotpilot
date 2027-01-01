@@ -1664,7 +1664,8 @@ class DesireHelper:
     none = LaneChangeDirection.none
     return self.lane_change_state == LaneChangeState.off and self.turn_direction == TurnDirection.none and \
       self.desire == log.Desire.none and none == self.blinker_hold_direction == self.auto_change == self.bsm_abort_alert and \
-      self.auto_turn_signal == none and self._overtake_state == "idle" and self._return_state == "idle" and \
+      self.auto_turn_signal == none and not self.auto_overtake_in_progress and \
+      not self.auto_overtake_return_pending and not self.auto_overtake_return_in_progress and \
       self._atc_side(atc_type) == BLINKER_NONE
 
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *, stock_sample_fresh=False,

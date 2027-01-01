@@ -5,6 +5,29 @@ from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 
 
+def test_model_lane_move_idle_check():
+  # modeld evaluates this even before steering is active, with automatic overtaking off.
+  helper = DesireHelper()
+  assert helper.nobody_asks("none")
+  assert not helper.nobody_asks("fork right")
+  helper.auto_turn_signal = log.LaneChangeDirection.left
+  assert not helper.nobody_asks("none")
+
+
+@pytest.mark.parametrize("phase", [
+  "auto_overtake_in_progress",
+  "auto_overtake_return_pending",
+  "auto_overtake_return_in_progress",
+])
+def test_model_lane_move_waits_for_overtake_and_return(phase):
+  helper = DesireHelper(has_rear_bsm=True)
+  helper.autoOvertakeEnabled = True
+  setattr(helper, phase, True)
+  assert not helper.nobody_asks("none")
+  setattr(helper, phase, False)
+  assert helper.nobody_asks("none")
+
+
 def make_car_state(left_blinker=False):
   return SimpleNamespace(
     canValid=True,
