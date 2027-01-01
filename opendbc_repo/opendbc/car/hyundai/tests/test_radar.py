@@ -490,6 +490,165 @@ class TestCornerRadarObjectIdentity:
     assert parser.vl[msg_name][age_signal] == 23
     assert parser.vl[msg_name][id_signal] == 46
 
+  @staticmethod
+  def build_235_interface(monkeypatch, car):
+    class FakeParams:
+      def get_int(self, key):
+        return 2 if key == "EnableCornerRadar" else 0
+
+    monkeypatch.setattr(radar_interface_module, "Params", FakeParams)
+    monkeypatch.setattr(hyundaicanfd, "Params", FakeParams)
+    cp = structs.CarParams()
+    cp.carFingerprint = car
+    cp.flags = HyundaiFlags.CANFD.value
+    cp.extFlags = HyundaiExtFlags.CORNER_RADAR_OBJECTS_235.value
+    cp.radarUnavailable = True
+    cp.safetyConfigs = [structs.CarParams.SafetyConfig()]
+    return RadarInterface(cp)
+
+  @staticmethod
+  def update_235(interface, packets, cycle):
+    blank = bytearray(32)
+    blank[2] = next(iter(packets.values()))[2] if packets else cycle
+    batch = [(addr, packets.get(addr, bytes(blank)), 1) for addr in range(0x235, 0x249)]
+    interface.update([1_000_000_000 + cycle * 30_000_000, batch])
+    return {addr: interface.pts[200 + addr - 0x235].trackId for addr in packets if interface.pts[200 + addr - 0x235].measured}
+
+  @pytest.mark.parametrize("car,stable", [(CAR.KIA_K8_HEV_PE, True), (CAR.KIA_K8_HEV_1ST_GEN, False)])
+  def test_235_id_layout_is_opt_in(self, monkeypatch, car, stable):
+    interface = self.build_235_interface(monkeypatch, car)
+    # The legacy field changes from 17 to 33 while the side target stays at ID 27.
+    samples = [
+      bytes.fromhex("949ea623101b218100c0ef0941f4410f16f13f9d465637100000000000000000"),
+      bytes.fromhex("82d2a723111b22820000f01941f5416f16f1bf9d465676100000000000000000"),
+    ]
+    track_ids = []
+    for cycle, sample in enumerate(samples):
+      track_ids.append(self.update_235(interface, {0x236: sample}, cycle)[0x236])
+      msg = interface.rcp_corner_objects.vl[0x236]
+      assert msg["OBJ_OBJECT_ID"] == (17, 33)[cycle]
+      assert msg["OBJ_TRACK_ID_8BIT"] == 27
+    assert (track_ids[0] == track_ids[1]) == stable
+
+  @pytest.mark.parametrize("signal,enabled", [("OBJ_TRACK_ID_8BIT", True), ("MISSING_ID", False)])
+  def test_235_registration_selects_the_shared_tracker(self, monkeypatch, signal, enabled):
+    # Simulate a second car with the same message layout without changing its production mapping.
+    car = CAR.KIA_K8_HEV_1ST_GEN
+    monkeypatch.setitem(radar_interface_module.CORNER_RADAR_235_ID_SIGNALS, car, signal)
+    interface = self.build_235_interface(monkeypatch, car)
+    assert interface.corner_235_sync is enabled
+    assert interface.corner_235_id_signal == (signal if enabled else "OBJ_OBJECT_ID")
+    assert (0x248 in interface.rcp_corner_objects.frame_observers) is enabled
+
+  @pytest.mark.parametrize("case", ["same", "wrap", "age_saturated", "dropped", "short_prefix", "changed_id",
+                                     "other_slot", "duplicate", "age_reset", "jump", "bad_quality", "counter_gap", "expired"])
+  def test_235_early_motion_only_refreshes_confirmed_output(self, monkeypatch, case):
+    interface = self.build_235_interface(monkeypatch, CAR.KIA_K8_HEV_PE)
+    counter = 255 if case == "wrap" else 21
+    age = 255 if case == "age_saturated" else 12
+
+    def frame(scan, age, raw_id=41, x=500, quality=35):
+      msg = bytearray(32)
+      msg[2:6] = bytes([scan, quality, age, raw_id])
+      for start, size, value in [(64, 13, x), (78, 12, 2100), (91, 12, 2100), (104, 10, 500)]:
+        self.set_bits(msg, start, size, value)
+      return bytes(msg)
+
+    initial = frame(counter, age)
+    ids = self.update_235(interface, {0x235: initial}, 0)
+    initial_state = interface.corner_object_track_ids.track_states.copy()
+    for i in (1, 2, 3):
+      assert interface.update([1_000_000_000 + i * 5_000_000, []]) is None
+
+    scan = (counter + (2 if case == "counter_gap" else 1)) & 0xff
+    sample = frame(scan, 1 if case == "age_reset" else min(255, age + 1), 42 if case == "changed_id" else 41,
+                   680 if case == "jump" else 503, 0 if case == "bad_quality" else 35)
+    empty = frame(scan, 0, quality=0)
+    batch = [(0x235, sample, 1), (0x236, empty, 1), (0x237, empty, 1)]
+    if case == "short_prefix":
+      batch.pop()
+    if case == "dropped":
+      batch.pop(1)
+    if case == "other_slot":
+      batch = [(0x236, sample, 1), (0x237, empty, 1), (0x238, empty, 1)]
+    if case == "duplicate":
+      batch.append((0x238, frame(scan, age + 1, x=850), 1))
+
+    output = interface.update([1_080_000_000 if case == "expired" else 1_030_000_000, batch])
+    points = [pt for pt in output.points if pt.radarSource == "corner235"]
+    if case == "expired":
+      assert not points and not interface._confirmed_235
+      return
+    assert [pt.trackId for pt in points] == [ids[0x235]]
+    expected = 25.15 if case in ("same", "wrap", "age_saturated") else 25.0
+    assert points[0].dRel == pytest.approx(expected)
+    assert interface.pts[200].dRel == pytest.approx(25.)
+    assert interface.corner_object_track_ids.track_states == initial_state
+
+  def test_235_two_simultaneous_id_collisions(self, monkeypatch):
+    interface = self.build_235_interface(monkeypatch, CAR.KIA_K8_HEV_PE)
+    # One scan with two pairs. The first pair differs in range, the second in lateral position.
+    samples = {
+      0x239: bytes.fromhex("04e017230ccc226718c4e5813d7202400a9121f83661e91f0000000000000000"),
+      0x23a: bytes.fromhex("dfb8172324c8227bf704371a403c020005a1a02f46486f210000000000000000"),
+      0x23b: bytes.fromhex("c0ad17230dcc2557b444df813ef40100fa00201647564f1f0000000000000000"),
+      0x23c: bytes.fromhex("f152172325c8227bd3842922403f026005b520cd464776210000000000000000"),
+    }
+    ids = self.update_235(interface, samples, 0)
+    assert [interface.rcp_corner_objects.vl[a]["OBJ_TRACK_ID_8BIT"] for a in samples] == [204, 200, 204, 200]
+    assert len(set(ids.values())) == 4
+    assert self.update_235(interface, samples, 1) == ids
+
+  def test_235_recycled_slot_after_one_missing_cycle(self, monkeypatch):
+    interface = self.build_235_interface(monkeypatch, CAR.KIA_K8_HEV_PE)
+    # Both targets have ID 56 and saturated age. The 148.90 m return reappears
+    # at 148.45 m in the slot previously occupied by the 151.95 m return.
+    first = bytes.fromhex("130a7923ff382380df0bff1937f7898ffd04209d4e70fe1f0000000000000000")
+    second = bytes.fromhex("570f7923ff382300a24bff6135f7b16ffd04209d4e70fe1f0000000000000000")
+    later = bytes.fromhex("2bf07b23ff382300994bff6135f7b16ffd04209d4e70fe1f0000000000000000")
+    ids = self.update_235(interface, {0x23a: first, 0x23b: second}, 0)
+    assert ids[0x23a] != ids[0x23b]
+    self.update_235(interface, {}, 1)
+    assert not interface.pts[205].measured and not interface.pts[206].measured
+    assert self.update_235(interface, {0x23a: later}, 2)[0x23a] == ids[0x23b]
+
+  def test_235_newer_track_wins_over_stale_same_id(self):
+    manager = CornerObjectTrackIdManager()
+    initial = [
+      (205, 140, 24, 35, 31.40, 15.55, -23.40, 0.75, 0.0),
+      (206, 140, 25, 35, 31.90, 15.50, -19.25, 0.75, 0.0),
+    ]
+    ids = manager.get_track_ids("corner235", initial, prefer_continuity=True)
+    for age, slot, distance in [(26, 206, 31.35), (27, 206, 30.85), (28, 205, 30.30)]:
+      candidate = (slot, 140, age, 35, distance, 15.55, -19.25, 0.75, 0.0)
+      assert manager.get_track_ids("corner235", [candidate], prefer_continuity=True)[slot] == ids[206]
+
+  def test_235_mixed_batch_preserves_both_returns_until_next_scan(self, monkeypatch):
+    interface = self.build_235_interface(monkeypatch, CAR.KIA_K8_HEV_PE)
+    a = bytes.fromhex("130a7923ff382380df0bff1937f7898ffd04209d4e70fe1f0000000000000000")
+    b = bytes.fromhex("570f7923ff382300a24bff6135f7b16ffd04209d4e70fe1f0000000000000000")
+    tail = bytes.fromhex("000079") + bytes(29)
+    next_scan = bytes.fromhex("00007a") + bytes(29)
+    interface.update([1_000_000_000, [(0x23a, a, 1), (0x23b, b, 1)]])
+    interface.update([1_020_000_000, [(0x248, tail, 1), (0x23a, next_scan, 1)]])
+    first, second = interface.pts[205], interface.pts[206]
+    assert first.measured and second.measured and first.trackId != second.trackId
+    assert (first.dRel, second.dRel) == pytest.approx((151.95, 148.90))
+    # Missing 0x23b must not reuse the cached detection from scan 0x79.
+    interface.update([1_050_000_000, [(0x248, next_scan, 1)]])
+    assert not first.measured and not second.measured
+    interface.update([9_000_000_000, [(0x248, tail, 1)]])
+    assert not first.measured and not second.measured
+
+  def test_235_incomplete_tail_does_not_keep_a_stale_object_alive(self, monkeypatch):
+    interface = self.build_235_interface(monkeypatch, CAR.KIA_K8_HEV_PE)
+    sample = bytes.fromhex("949ea623101b218100c0ef0941f4410f16f13f9d465637100000000000000000")
+    self.update_235(interface, {0x236: sample}, 0)
+    assert interface.pts[201].measured
+    for i in range(1, 5):
+      out = interface.update([1_000_000_000 + i * 20_000_000, [(0x248, sample[:8], 1)]])
+    assert out is not None and not interface.pts[201].measured
+
   def test_track_id_survives_slot_move_and_resets_with_age(self):
     manager = CornerObjectTrackIdManager()
     first = [(240, 108, 240, 40, 25.0, 2.8, 1.0, -0.2, 0.0)]

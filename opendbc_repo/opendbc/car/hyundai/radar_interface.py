@@ -16,7 +16,7 @@ from opendbc.car import Bus, structs
 from opendbc.car.interfaces import RadarInterfaceBase
 from opendbc.car.radar_lead_filter import RadarLeadFilter
 from opendbc.car.hyundai.stock_camera import StockCameraCars
-from opendbc.car.hyundai.values import CAR, DBC, HyundaiFlags, HyundaiExtFlags
+from opendbc.car.hyundai.values import CAR, CORNER_RADAR_235_ID_SIGNALS, DBC, HyundaiFlags, HyundaiExtFlags
 from openpilot.common.params import Params
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_group3 import Group3Object, Group3TrackIds
@@ -39,6 +39,7 @@ CORNER_OBJECT_235_START_ADDR = 0x235
 CORNER_OBJECT_235_MSG_COUNT = 20
 CORNER_OBJECT_235_TRACK_ID_OFFSET = 200
 CORNER_OBJECT_235_DBC = 'hyundai_canfd_corner_radar_235_generated'
+CORNER_OBJECT_235_SCAN_MAX_NS = 60_000_000  # Two 30 ms periods. Reject cached slots even after counter wrap.
 CORNER_OBJECT_180_START_ADDR = 0x180
 CORNER_OBJECT_180_MSG_COUNT = 5
 CORNER_OBJECT_180_SLOTS_PER_MSG = 2
@@ -119,7 +120,7 @@ class CornerObjectTrackIdManager:
     self.track_states = {key: value for key, value in self.track_states.items() if key[0] != source}
     self.source_cycles.pop(source, None)
 
-  def get_track_ids(self, source: str, candidates) -> dict[int, int]:
+  def get_track_ids(self, source: str, candidates, *, prefer_continuity: bool = False) -> dict[int, int]:
     cycle = self.source_cycles.get(source, 0) + 1
     self.source_cycles[source] = cycle
     previous = {
@@ -129,24 +130,26 @@ class CornerObjectTrackIdManager:
     used_track_ids = set()
     assignments = {}
 
-    # Prefer the previous CAN slot, then permit a physically continuous slot
-    # handoff. Object IDs are not globally unique: two distant objects can use
-    # the same ID at the same time.
+    # A slot can be recycled before a same-ID track expires. For layouts with
+    # verified handoffs, prefer recent observations, age continuity and proximity.
     for candidate in candidates:
       slot_id, object_id, age, _, d_rel, y_rel, *_ = candidate
       matches = []
       for track_id, state in previous.items():
-        previous_slot, previous_object_id, previous_age, previous_d_rel, previous_y_rel, _ = state
+        previous_slot, previous_object_id, previous_age, previous_d_rel, previous_y_rel, previous_cycle = state
         if track_id in used_track_ids or object_id != previous_object_id or age < previous_age:
           continue
         d_delta = abs(d_rel - previous_d_rel)
         y_delta = abs(y_rel - previous_y_rel)
         if d_delta > CORNER_OBJECT_IDENTITY_MAX_DREL_DELTA or y_delta > CORNER_OBJECT_IDENTITY_MAX_YREL_DELTA:
           continue
-        matches.append((previous_slot != slot_id, d_delta + y_delta * 1.5, track_id))
+        slot_changed = previous_slot != slot_id
+        distance = d_delta + y_delta * 1.5
+        score = (cycle - previous_cycle, age - previous_age, distance, slot_changed) if prefer_continuity else (slot_changed, distance)
+        matches.append((score, track_id))
 
       if matches:
-        track_id = min(matches)[2]
+        track_id = min(matches)[1]
       else:
         track_id = self.next_track_id
         self.next_track_id += 1
@@ -633,6 +636,11 @@ class RadarInterface(RadarInterfaceBase):
       self.radar_required_msg_count, self.radar_group4,
     )
     self.rcp_corner_objects = get_corner_object_can_parser(CP, self.corner_object_tracks)
+    # Only opt in when every slot supports the registered layout. Older DBCs keep legacy tracking.
+    id_signal = CORNER_RADAR_235_ID_SIGNALS.get(CP.carFingerprint)
+    self.corner_235_sync = (self.rcp_corner_objects is not None and id_signal is not None and
+                            all(id_signal in self.rcp_corner_objects.vl[a] for a in self.rcp_corner_objects.addresses))
+    self.corner_235_id_signal = id_signal if self.corner_235_sync else "OBJ_OBJECT_ID"
     self.rcp_corner_objects_180 = get_corner_object_180_can_parser(CP, self.corner_object_180_tracks)
     self.rcp_corner_objects_430 = get_corner_object_430_can_parser(CP, self.corner_object_430_tracks)
     # Enabling raw radar tracks on legacy CAN disables the stock SCC11 stream on
@@ -649,6 +657,13 @@ class RadarInterface(RadarInterfaceBase):
     self.mando_scan_ids = set()
     self.mando_tail_since = None
     self.trigger_msg_corner_objects = CORNER_OBJECT_235_START_ADDR + CORNER_OBJECT_235_MSG_COUNT - 1
+    self._confirmed_235 = {}
+    if self.corner_235_sync:
+      # The tail and the next scan's first slots can arrive in the same CAN batch.
+      # Consume the tail before the parser overwrites any slots with newer data.
+      for state in self.rcp_corner_objects.message_states.values():
+        state.enforce_size = True
+      self.rcp_corner_objects.frame_observers[self.trigger_msg_corner_objects] = self._finish_corner_235_scan
     self.trigger_msg_corner_objects_180 = CORNER_OBJECT_180_START_ADDR + CORNER_OBJECT_180_MSG_COUNT - 1
     self.trigger_msg_corner_objects_430 = CORNER_OBJECT_430_RIGHT_START_ADDR + CORNER_OBJECT_430_MSG_COUNT_PER_SIDE - 1
     self.track_id = 0
@@ -880,8 +895,9 @@ class RadarInterface(RadarInterfaceBase):
     corner_ready = False
     if self.rcp_corner_objects is not None:
       vls_c = self.rcp_corner_objects.update(can_strings)
-      self.updated_corner_objects.update(vls_c)
-      corner_ready = self.trigger_msg_corner_objects in self.updated_corner_objects
+      if not self.corner_235_sync:
+        self.updated_corner_objects.update(vls_c)
+        corner_ready = self.trigger_msg_corner_objects in self.updated_corner_objects
 
     corner_180_ready = False
     if self.rcp_corner_objects_180 is not None:
@@ -929,7 +945,12 @@ class RadarInterface(RadarInterfaceBase):
     if self.rcp_scc is not None:
       self._update_scc(self.updated_scc)
     if self.rcp_corner_objects is not None:
-      if self.updated_corner_objects:
+      if self.corner_235_sync and can_strings:
+        now = can_strings[-1][0] if isinstance(can_strings[0], (list, tuple)) else can_strings[0]
+        last_tail = self.rcp_corner_objects.ts_nanos[self.trigger_msg_corner_objects]["ALIVE_COUNTER"]
+        if now - last_tail > CORNER_OBJECT_235_SCAN_MAX_NS:
+          self._clear_corner_objects()
+      elif self.updated_corner_objects:
         self._update_corner_objects(self.updated_corner_objects)
         self.corner_object_missed_updates = 0
       else:
@@ -968,6 +989,8 @@ class RadarInterface(RadarInterfaceBase):
         (self.rcp_corner_objects_430 is not None and not self.rcp_corner_objects_430.can_valid)):
       ret.errors.canError = True
     ret.points = [point for point in self.pts.values() if point.measured]
+    if self.corner_235_sync and can_strings and not ret.errors.canError:
+      self._refresh_corner_235_motion(ret.points, now)
     if self.stock_camera is not None:
       ret.displayPoints = self.stock_camera.display_points(self.v_ego)
     return ret
@@ -1089,6 +1112,15 @@ class RadarInterface(RadarInterfaceBase):
 
         t_id += 1
 
+  def _finish_corner_235_scan(self, _batch_ns, now_ns, _addr, _data, tail):
+    parser = self.rcp_corner_objects
+    counter = tail["ALIVE_COUNTER"]
+    current = {addr for addr in parser.addresses
+               if parser.vl[addr]["ALIVE_COUNTER"] == counter and
+               0 <= now_ns - parser.ts_nanos[addr]["ALIVE_COUNTER"] <= CORNER_OBJECT_235_SCAN_MAX_NS}
+    self._update_corner_objects(current)
+    self.corner_object_missed_updates = 0
+
   def _update_corner_objects(self, updated_messages):
     if self.rcp_corner_objects is None:
       return
@@ -1099,6 +1131,8 @@ class RadarInterface(RadarInterfaceBase):
 
     candidates = []
     for slot, addr in enumerate(range(CORNER_OBJECT_235_START_ADDR, CORNER_OBJECT_235_START_ADDR + CORNER_OBJECT_235_MSG_COUNT)):
+      if self.corner_235_sync and addr not in updated_messages:
+        continue
       t_id = CORNER_OBJECT_235_TRACK_ID_OFFSET + slot
       msg = self.rcp_corner_objects.vl[f"CORNER_RADAR_235_OBJECTS_{addr:x}"]
 
@@ -1114,12 +1148,75 @@ class RadarInterface(RadarInterfaceBase):
 
       if not valid:
         continue
-      candidates.append((t_id, int(msg["OBJ_OBJECT_ID"]), int(msg["OBJ_AGE"]), int(msg["OBJ_QUAL_LEVEL"]),
+      # A raw ID may be reused. Keep the position, speed and age checks in _apply_corner_objects.
+      object_id = msg[self.corner_235_id_signal]
+      candidates.append((t_id, int(object_id), int(msg["OBJ_AGE"]), int(msg["OBJ_QUAL_LEVEL"]),
                          d_rel, y_rel, v_rel, yv_rel, a_rel))
 
     self._apply_corner_objects("corner235", candidates,
                                range(CORNER_OBJECT_235_TRACK_ID_OFFSET,
-                                     CORNER_OBJECT_235_TRACK_ID_OFFSET + CORNER_OBJECT_235_MSG_COUNT))
+                                     CORNER_OBJECT_235_TRACK_ID_OFFSET + CORNER_OBJECT_235_MSG_COUNT),
+                               prefer_continuity=self.corner_235_sync)
+
+    if self.corner_235_sync:
+      counts = Counter(obj[1] for obj in candidates)
+      self._confirmed_235.clear()
+      for slot, raw_id, age, *_ in candidates:
+        point = self.pts[slot]
+        if point.measured and counts[raw_id] == 1:
+          addr = CORNER_OBJECT_235_START_ADDR + slot - CORNER_OBJECT_235_TRACK_ID_OFFSET
+          self._confirmed_235[point.trackId] = (addr, raw_id, age, self.rcp_corner_objects.ts_nanos[addr]["ALIVE_COUNTER"])
+
+  def _refresh_corner_235_motion(self, points, now_ns):
+    # The scan tail is the only place allowed to change IDs, slots or membership.
+    # Update just the outgoing RadarData copy for an unambiguous established track.
+    parser = self.rcp_corner_objects
+    tail = self.trigger_msg_corner_objects
+    tail_ns = parser.ts_nanos[tail]["ALIVE_COUNTER"]
+    if not self._confirmed_235 or not 0 <= now_ns - tail_ns <= CORNER_OBJECT_235_SCAN_MAX_NS:
+      return
+
+    next_counter = (int(parser.vl[tail]["ALIVE_COUNTER"]) + 1) & 0xff
+    fresh = {}
+    for addr in parser.addresses:
+      msg = parser.vl[addr]
+      if msg["ALIVE_COUNTER"] != next_counter or msg["OBJ_QUAL_LEVEL"] <= 0:
+        continue
+      sample_ns = parser.ts_nanos[addr]["ALIVE_COUNTER"]
+      if not tail_ns <= sample_ns <= now_ns:
+        continue
+      raw_id = int(msg[self.corner_235_id_signal])
+      fresh[raw_id] = None if raw_id in fresh else (addr, msg, sample_ns)
+
+    if not fresh:
+      return
+    for point in points:
+      previous = self._confirmed_235.get(point.trackId)
+      if previous is None or point.radarSource != "corner235":
+        continue
+      slot, object_id, age, ts = previous
+      candidate = fresh.get(object_id)
+      if candidate is None:
+        continue
+      addr, msg, sample_ns = candidate
+      if addr != slot or msg["OBJ_AGE"] != min(age + 1, 255):
+        continue
+      # A handoff can still be in flight. Hold the last two slots of an incomplete scan.
+      if addr + 2 >= tail or any(parser.vl[a]["ALIVE_COUNTER"] != next_counter or
+                                 not sample_ns <= parser.ts_nanos[a]["ALIVE_COUNTER"] <= now_ns for a in (addr + 1, addr + 2)):
+        continue
+      dt = (sample_ns - ts) * 1e-9
+      d, y = msg["OBJ_REL_POS_X"], msg["OBJ_REL_POS_Y"]
+      vx, vy = msg["OBJ_REL_VEL_X"], msg["OBJ_REL_VEL_Y"]
+      if not (0.012 < dt < 0.055 and corner_object_position_valid(d, y) and vx > -99.0):
+        continue
+      if (abs(d - max(0.0, point.dRel + dt * point.vRel)) >= 0.4 or abs(y - point.yRel - dt * point.yvRel) >= 0.32 or
+          abs(vx - point.vRel) >= 1.0 or abs(vy - point.yvRel) >= 1.0):
+        continue
+      point.dRel, point.yRel = d, y
+      point.vRel, point.yvRel = vx, vy
+      point.vLead = vx + self.v_ego
+      point.aRel = msg["OBJ_REL_ACCEL_X"]
 
   def _update_corner_objects_180(self, updated_messages):
     if self.rcp_corner_objects_180 is None:
@@ -1151,7 +1248,7 @@ class RadarInterface(RadarInterfaceBase):
                                range(CORNER_OBJECT_180_TRACK_ID_OFFSET,
                                      CORNER_OBJECT_180_TRACK_ID_OFFSET + CORNER_OBJECT_180_MSG_COUNT * CORNER_OBJECT_180_SLOTS_PER_MSG))
 
-  def _apply_corner_objects(self, source, candidates, slot_ids):
+  def _apply_corner_objects(self, source, candidates, slot_ids, *, prefer_continuity=False):
     for t_id in slot_ids:
       self._clear_point(t_id)
 
@@ -1159,7 +1256,7 @@ class RadarInterface(RadarInterfaceBase):
     # Only merge physically close copies. The radar can assign one object ID to
     # two distant objects concurrently, so object ID alone is not an identity.
     objects = deduplicate_corner_candidates(candidates)
-    track_ids = self.corner_object_track_ids.get_track_ids(source, objects)
+    track_ids = self.corner_object_track_ids.get_track_ids(source, objects, prefer_continuity=prefer_continuity)
 
     for t_id, _, _, _, d_rel, y_rel, v_rel, yv_rel, a_rel in objects:
       point = self.pts[t_id]
@@ -1405,6 +1502,7 @@ class RadarInterface(RadarInterfaceBase):
     self.pts[t_id].yvRel = 0
 
   def _clear_corner_objects(self):
+    self._confirmed_235.clear()
     for slot in range(CORNER_OBJECT_235_MSG_COUNT):
       self._clear_point(CORNER_OBJECT_235_TRACK_ID_OFFSET + slot)
     self.corner_object_track_ids.clear_source("corner235")

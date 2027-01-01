@@ -1090,6 +1090,8 @@ CANFD_RADAR_SCC_CAR = CAR.with_flags(HyundaiFlags.RADAR_SCC)  # TODO: merge with
 DASHED_LANE_CARS = (CAR.HYUNDAI_IONIQ_5_PE, CAR.HYUNDAI_AZERA_7TH_GEN, CAR.KIA_EV4)
 # Steering-wheel buttons are on 0x1CF; a missing 0x1CF at boot is a fault, not the ALT_BUTTONS variant
 CANFD_1CF_BUTTONS_CAR = {CAR.HYUNDAI_IONIQ_5_PE}
+# 32-byte 0x235..0x248: opt in only when the full byte stays stable across slot changes.
+CORNER_RADAR_235_ID_SIGNALS = {CAR.KIA_K8_HEV_PE: "OBJ_TRACK_ID_8BIT"}
 # SmoothLeadStop: confirmed stationary radar lead -> planned stop at the target gap
 SMOOTH_LEAD_STOP_CAR = {CAR.KIA_K8_HEV_1ST_GEN, CAR.KIA_K8_HEV_PE, CAR.KIA_EV4, CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE}
 
