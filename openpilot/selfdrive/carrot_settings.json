@@ -11144,7 +11144,7 @@
       "cdescr": "自动向左超车完成后，至少等待 5 秒并在右侧车道连续 3 秒确认安全后自动返回右侧车道。",
       "min": 0,
       "max": 1,
-      "default": 1,
+      "default": 0,
       "unit": 1,
       "control": "toggle",
       "inactive_when": [

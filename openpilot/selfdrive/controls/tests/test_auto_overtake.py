@@ -41,14 +41,15 @@ def _make_car_state(v_kph=98.0, v_cruise_kph=110.0, *, left_blinker=False, right
 
 
 class TestAutoOvertakeAndIsolation(unittest.TestCase):
-  def _new_helper(self, *, has_rear_bsm=True, external_blinker=False):
+  def _new_helper(self, *, has_rear_bsm=True, external_blinker=False, enable_return=True):
     h = DesireHelper(has_rear_bsm=has_rear_bsm)
     h._update_params_periodic = lambda: None
     h._process_sides = lambda car, model, radar, stock_codes=None: None
     h._check_desire_state = lambda model, car, maneuver: None
     h.params_read = True
     h.autoOvertakeEnabled = True
-    h.autoOvertakeReturnEnabled = True
+    if enable_return:
+      h.autoOvertakeReturnEnabled = True
     h.laneChangeNeedTorque = 0
     h.laneChangeBsd = 0
     h.laneLineCheck = 0
@@ -124,8 +125,15 @@ class TestAutoOvertakeAndIsolation(unittest.TestCase):
         self.assertEqual(h.lane_change_state, log.LaneChangeState.off)
         self.assertFalse(h.auto_overtake_in_progress or h.auto_overtake_return_pending or h.auto_overtake_return_in_progress)
 
+  def test_overtake_without_enabling_return(self):
+    self._check_overtake_with_b1(enable_return=False)
+
   def test_overtake_and_return_with_b1_external_blinker(self):
-    h = self._new_helper(has_rear_bsm=True, external_blinker=True)
+    self._check_overtake_with_b1(enable_return=True)
+
+  def _check_overtake_with_b1(self, *, enable_return):
+    h = self._new_helper(has_rear_bsm=True, external_blinker=True, enable_return=enable_return)
+    self.assertEqual(h.autoOvertakeReturnEnabled, enable_return)
     far_cm = SimpleNamespace(atcType="fork right prepare", xDistToTurn=14000.0, carrotCmdIndex=0, carrotCmd="", carrotArg="")
     near_cm = SimpleNamespace(atcType="fork right prepare", xDistToTurn=1500.0, carrotCmdIndex=0, carrotCmd="", carrotArg="")
     self.assertFalse(DesireHelper._atc_blocks_auto_overtake(far_cm))
@@ -154,7 +162,7 @@ class TestAutoOvertakeAndIsolation(unittest.TestCase):
     self.assertTrue(h.auto_overtake_in_progress)
     self.assertEqual(h.auto_turn_signal, log.LaneChangeDirection.left)
 
-    # Finish pass after line crossing -> schedules automatic return
+    # Finishing a pass should only schedule a return when explicitly enabled.
     h.crossing.since = 0.2
     h.lane_change_state = log.LaneChangeState.laneChangeFinishing
     h.lane_change_ll_prob = 0.995
@@ -162,7 +170,7 @@ class TestAutoOvertakeAndIsolation(unittest.TestCase):
     h.update(_make_car_state(102.0, 110.0), model, True, 0.0, far_cm, clear_radar)
     self.assertEqual(h.lane_change_state, log.LaneChangeState.off)
     self.assertFalse(h.auto_overtake_in_progress)
-    self.assertTrue(h.auto_overtake_return_pending)
+    self.assertEqual(h.auto_overtake_return_pending, enable_return)
 
     # Wait 5 s + 3 s right-lane clear -> automatic right-lane return + B1 right signal
     fast_car = _make_car_state(106.0, 110.0)
@@ -171,6 +179,12 @@ class TestAutoOvertakeAndIsolation(unittest.TestCase):
       h.update_external_indicators(fast_car, model, True, far_cm, carrot_fresh=True, indicator_valid=True, long_active=True)
       if h.lane_change_state == log.LaneChangeState.laneChangeStarting:
         break
+
+    if not enable_return:
+      self.assertEqual(h.lane_change_state, log.LaneChangeState.off)
+      self.assertFalse(h.auto_overtake_return_pending or h.auto_overtake_return_in_progress)
+      self.assertEqual(h.auto_turn_signal, log.LaneChangeDirection.none)
+      return
 
     self.assertEqual(h.lane_change_state, log.LaneChangeState.laneChangeStarting)
     self.assertEqual(h.lane_change_direction, log.LaneChangeDirection.right)

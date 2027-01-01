@@ -257,7 +257,7 @@ class DesireHelper:
 
     # 자동 추월 & 하위차선 자동 복귀 (현대·기아·제네시스 후측방 BSM + 전방 레이더 격리)
     self.autoOvertakeEnabled = False
-    self.autoOvertakeReturnEnabled = True
+    self.autoOvertakeReturnEnabled = False
     self.autoOvertakeMinSpeedKph = 60
     self.autoOvertakeSpeedDropPct = 10
     self.autoOvertakeMaxDropPct = 30

@@ -169,6 +169,11 @@ Brought in from ajouatom `carrot-wip` on 2026-12-30. Off (`0`) by default, and *
 - From 160-350 m before the point the ordinary ATC lane change is waiting too. It rests while this one moves over, and waits again as before afterwards.
 - **It cannot tell a bus lane, an outer lane full of parked cars, or a lane that must turn.** In town keep the distance short and look for yourself.
 
+### `AutoOvertakeReturnEnabled` — Return to the right lane after an automatic pass
+
+Off by default. Even with automatic overtaking enabled, the driver handles the return to the right lane.
+With both settings on, supported vehicles check for room on the right before attempting to return after a pass. Saved preferences are retained.
+
 ### `TraversePassNudge` — Semi-automatic overtaking
 
 Find this under **Driving → Lane Change & Auto Turn → Lane Change**. It defaults to off. Switching it off disables automatic signalling and confirmation for these proposals. Ordinary lane-change settings stay unchanged.
