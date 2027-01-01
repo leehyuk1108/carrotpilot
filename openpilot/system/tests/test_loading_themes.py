@@ -50,6 +50,26 @@ def test_drop_in_theme_and_recovery(tmp_path, monkeypatch):
   assert profile.read_text() == opt.encode()
 
 
+def test_genesis_sequence_theme_and_recovery(tmp_path, monkeypatch):
+  theme = cfg.theme_for("genesis")
+  assert theme is not None and theme.name == "GENESIS" and theme.style == "sequence"
+  assert theme.preview.name == "sequence.png"
+  profile = tmp_path / "config"
+  for args in itertools.product(("genesis",), (True, False), ("slow", "normal", "fast"), (0, 3, 5, 10), (True, False)):
+    opt = cfg.Options(*args)
+    cfg.write_text(profile, opt.encode())
+    assert cfg.read_profile(profile) == opt
+  themes_copy = tmp_path / "themes"
+  shutil.copytree(cfg.THEMES, themes_copy)
+  monkeypatch.setattr(cfg, "THEMES", themes_copy)
+  seq = themes_copy / "genesis" / "sequence.png"
+  good = seq.read_bytes()
+  for corrupt in (good[:24], good[:64] + bytes([good[64] ^ 1]) + good[65:]):
+    seq.write_bytes(corrupt)
+    assert cfg.theme_for("genesis") is None
+    assert cfg.read_profile(profile) == cfg.Options()
+
+
 def test_atomic_save_failure(tmp_path, monkeypatch):
   def fail(*args):
     raise OSError

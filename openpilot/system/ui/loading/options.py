@@ -73,11 +73,12 @@ def theme_for(key: str) -> Theme | None:
     if not isinstance(spec, dict) or set(spec) != {"name", "style"}:
       return None
     name, style = spec["name"], spec["style"]
-    if not isinstance(name, str) or not name.isprintable() or not name.strip() or len(name) > 40 or style not in ("lights", "fade"):
+    if not isinstance(name, str) or not name.isprintable() or not name.strip() or len(name) > 40 or style not in ("lights", "fade", "sequence"):
       return None
     bg = directory / "boot.png"
-    preview = directory / "light.png" if style == "lights" else bg
-    if not _png(bg, 536, 268) or (style == "lights" and not _png(preview, 268, 420)):
+    sheets = {"lights": ("light.png", 268, 420), "sequence": ("sequence.png", 448, 240)}
+    preview = directory / sheets[style][0] if style in sheets else bg
+    if not _png(bg, 536, 268) or (style in sheets and not _png(preview, *sheets[style][1:])):
       return None
     return Theme(key, name.strip(), style, bg, preview)
   except (OSError, ValueError, struct.error, zlib.error, RecursionError):

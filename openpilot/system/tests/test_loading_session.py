@@ -28,7 +28,7 @@ def test_display_takeover(monkeypatch):
   run_build(monkeypatch, Options("white"), 0, claimed=True)
 
 
-def run_build(mp, opts, finish, claimed=False):
+def run_build(mp, opts, finish, claimed=False, check_ends=True):
   now = [0.0]
   draws, frames = [], []
   with ExitStack() as stack:
@@ -89,7 +89,8 @@ def run_build(mp, opts, finish, claimed=False):
     when, last = frames[-1]
     assert when >= max(light.intro, finish / 20)
     assert when < max(light.intro, finish / 20) + 0.051
-    assert (last[-1][3], last[-1][6]) == (128, 1.0)
+    if check_ends:
+      assert (last[-1][3], last[-1][6]) == (128, 1.0)
     assert (frames[0][1] != last) == opts.welcome
     assert marker.exists() == bool(opts.minimum)
     if opts.minimum:
@@ -134,3 +135,11 @@ def test_fade_frame(monkeypatch):
     intro.paint()
   assert [frame[-1] for frame in draws] == [0.0, 0.5, 1.0]
   assert draws[-1][:6] == (0, 14, 536, 240, 0, 0)
+
+
+def test_sequence_builds_and_takeover(monkeypatch):
+  for settings in itertools.product((True, False), ("slow", "normal", "fast"), (0, 5), (True, False)):
+    for tick in (0, 2, 60):
+      with monkeypatch.context() as mp:
+        run_build(mp, Options("genesis", *settings), tick, check_ends=False)
+  run_build(monkeypatch, Options("genesis"), 0, claimed=True, check_ends=False)

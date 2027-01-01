@@ -3,11 +3,78 @@
   "use strict";
   const url = "/api/loading-screen";
   const rate = {slow: .7, normal: 1, fast: 1.45};
-  const intro = prefs => prefs.welcome ? 1.72 / rate[prefs.speed] : 0;
+  const intro = (prefs, style) => prefs.welcome ? (style === "sequence" ? 2.28 : 1.72) / rate[prefs.speed] : 0;
   const smooth = value => {
     const x = Math.max(0, Math.min(1, value));
     return x * x * (3 - 2 * x);
   };
+  const quint = value => {
+    const x = Math.max(0, Math.min(1, value));
+    return x * x * x * (10 - 15 * x + 6 * x * x);
+  };
+  const glyphs = [
+    [2, 48, -80.57, -15.20], [54, 42, -50.86, -9.60], [100, 48, -21.80, -3.65],
+    [54, 42, 8.33, 2.02], [152, 40, 35.48, 7.15], [196, 20, 58.13, 11.15], [152, 40, 82.49, 15.50],
+  ];
+
+  function sequence(ctx, image, prefs, t, progress, complete) {
+    const quad = (sx, sy, sw, sh, dx, dy, dw, dh, opacity = 1) => {
+      if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || opacity < .004) return;
+      ctx.globalAlpha = opacity;
+      ctx.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh);
+      ctx.globalAlpha = 1;
+    };
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, 536, 240);
+    if (complete || !prefs.welcome) {
+      quad(0, 0, 424, 88, 162, 63, 212, 44, 1);
+      quad(228, 196, 208, 12, 164, 141, 208, 6, .16);
+      quad(228, 196, 208, 12, 164, 141, 208, 6, .96);
+      return;
+    }
+    const full = smooth((t - 1.56) / .24);
+    if (full < 1) {
+      const lock = smooth((t - .84) / .26);
+      const wordOp = smooth(t / .38) * (1 - full) * (1 - lock);
+      if (wordOp >= .004) {
+        const c = quint((t - .14) / .94);
+        const sc = .4274 + (.1460 - .4274) * c, cy = 86 + (79.75 - 86) * c, dh = 54 * sc;
+        for (const [sx, sw, dx0, dx1] of glyphs) {
+          const dw = sw * sc, cx = 268 + dx0 + (dx1 - dx0) * c;
+          quad(sx, 182, sw, 54, cx - dw * .5, cy - dh * .5, dw, dh, wordOp);
+        }
+      }
+      if (lock >= .004) quad(228, 214, 76, 19, 249, 75, 38, 9.5, lock * (1 - full));
+      if (t > .94) {
+        const wave = (t - .94) / .72, wingFade = 1 - full;
+        for (let i = 0; i < 22; i++) {
+          const v = i / 21, op = smooth((wave * 1.45 - v * .65) / .55) * wingFade;
+          if (op >= .004) quad(0, 90 + i * 4, 424, 4, 162, 63 + i * 2, 212, 2, op);
+        }
+      }
+    }
+    if (full >= .004) quad(0, 0, 424, 88, 162, 63, 212, 44, full);
+    const barIn = smooth((t - 1.46) / .34);
+    if (barIn < .004) return;
+    quad(228, 196, 208, 12, 164, 141, 208, 6, .16 * barIn);
+    if (!prefs.progress || t < 2.28) {
+      const cycle = (Math.max(0, t - 1.50) / 1.80) % 1;
+      const split = .78 / 1.80;
+      const head = cycle < split ? quint(cycle / split) : 1;
+      const tail = cycle < split ? 0 : quint((cycle - split) / (1 - split));
+      const w = 208 * Math.max(0, head - tail);
+      if (w >= .4) quad(228, 196, 208, 12, 164 + 208 * tail, 141, w, 6, .96 * barIn);
+      return;
+    }
+    let intensity = .96;
+    if (t < 2.70) {
+      const mix = smooth((t - 2.28) / .42);
+      quad(228, 196, 208, 12, 164, 141, 208, 6, .96 * (1 - mix));
+      intensity *= mix;
+    }
+    const w = 208 * progress;
+    if (w >= .4) quad(228, 196, 208, 12, 164, 141, w, 6, intensity);
+  }
 
   // Same coordinates and timing as loading/art.py, using the bundled atlas.
   function lights(ctx, image, prefs, t, progress, complete) {
@@ -63,12 +130,14 @@
   }
 
   function paint(ctx, image, style, prefs, elapsed, tr) {
-    const delay = style === "stock" ? 0 : intro(prefs);
+    const delay = style === "stock" ? 0 : intro(prefs, style);
     const progress = Math.min(1, Math.max(0, (elapsed - delay) / 3));
     const complete = progress >= 1;
     ctx.clearRect(0, 0, 536, 240);
     if (style === "lights") {
       lights(ctx, image, prefs, elapsed * rate[prefs.speed], progress, complete);
+    } else if (style === "sequence") {
+      sequence(ctx, image, prefs, elapsed * rate[prefs.speed], progress, complete);
     } else {
       ctx.globalAlpha = delay ? smooth(elapsed / delay) : 1;
       ctx.drawImage(image, 0, -14, 536, 268);
@@ -153,7 +222,8 @@
           btn.setAttribute("aria-pressed", String(model[key] === choices[i][0]));
         });
       }
-      const welcome = design.style === "fade" ? tr("서서히 켜기", "Fade in", "渐显") : fields.welcome[0];
+      const welcome = design.style === "fade" ? tr("서서히 켜기", "Fade in", "渐显") :
+        design.style === "sequence" ? tr("시작 애니메이션", "Intro animation", "启动动画") : fields.welcome[0];
       controls.welcome.firstChild.textContent = welcome;
       controls.welcome.setAttribute("aria-label", welcome);
       hint.textContent = stock ?
@@ -171,7 +241,7 @@
       const image = images.get(design.id);
       image.decode().then(() => {
         if (current !== generation || !section.isConnected) return;
-        const start = performance.now(), total = stock ? 3.7 : Math.max(intro(model) + 3.7, model.minimum);
+        const start = performance.now(), total = stock ? 3.7 : Math.max(intro(model, design.style) + 3.7, model.minimum);
         function draw(now) {
           if (current !== generation || !section.isConnected) return;
           const t = animate ? (now - start) / 1000 : total;
