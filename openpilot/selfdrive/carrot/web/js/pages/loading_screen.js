@@ -32,12 +32,12 @@
       quad(448, 348, 340, 16, 98, 147, 340, 8, .96);
       return;
     }
-    const full = smooth((t - 1.56) / .24);
+    const full = smooth((t - 1.60) / .24);
     if (full < 1) {
-      const lock = smooth((t - .84) / .26);
-      const wordOp = smooth(t / .38) * (1 - full) * (1 - lock);
+      const lock = smooth((t - .90) / .26);
+      const wordOp = (1 - full) * (1 - lock);
       if (wordOp >= .004) {
-        const c = quint((t - .14) / .94);
+        const c = quint((t - .22) / .92);
         const sc = .4032 + (.1160 - .4032) * c, cy = 88 + (78.5 - 88) * c, dh = 108 * sc;
         for (const [sx, sw, dx0, dx1] of glyphs) {
           const dw = sw * sc, cx = 268 + dx0 + (dx1 - dx0) * c;
@@ -45,8 +45,8 @@
         }
       }
       if (lock >= .004) quad(448, 376, 144, 36, 232, 69, 72, 18, lock * (1 - full));
-      if (t > .94) {
-        const wave = (t - .94) / .72, wingFade = 1 - full;
+      if (t > .98) {
+        const wave = (t - .98) / .72, wingFade = 1 - full;
         for (let i = 0; i < 28; i++) {
           const v = i / 27, op = smooth((wave * 1.45 - v * .65) / .55) * wingFade;
           if (op >= .004) quad(0, 172 + i * 6, 800, 6, 68, 46 + i * 3, 400, 3, op);
@@ -54,11 +54,11 @@
       }
     }
     if (full >= .004) quad(0, 0, 800, 168, 68, 46, 400, 84, full);
-    const barIn = smooth((t - 1.46) / .34);
+    const barIn = smooth((t - 1.50) / .34);
     if (barIn < .004) return;
     quad(448, 348, 340, 16, 98, 147, 340, 8, .16 * barIn);
     if (!prefs.progress || t < 2.28) {
-      const cycle = (Math.max(0, t - 1.50) / 1.80) % 1;
+      const cycle = (Math.max(0, t - 1.54) / 1.80) % 1;
       const split = .78 / 1.80;
       const head = cycle < split ? quint(cycle / split) : 1;
       const tail = cycle < split ? 0 : quint((cycle - split) / (1 - split));

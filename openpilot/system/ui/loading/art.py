@@ -84,12 +84,12 @@ class LoadingArt:
       self.blit(448, 348, 340, 16, 98.0, 147.0, 0.16, False, 340.0, 8.0)
       self.blit(448, 348, 340, 16, 98.0, 147.0, 0.96, False, 340.0, 8.0)
       return
-    full = smooth((t - 1.56) / 0.24)
+    full = smooth((t - 1.60) / 0.24)
     if full < 1.0:
-      lock = smooth((t - 0.84) / 0.26)
-      word_op = smooth(t / 0.38) * (1.0 - full) * (1.0 - lock)
+      lock = smooth((t - 0.90) / 0.26)
+      word_op = (1.0 - full) * (1.0 - lock)
       if word_op >= 0.004:
-        c = quint((t - 0.14) / 0.94)
+        c = quint((t - 0.22) / 0.92)
         sc = 0.4032 + (0.1160 - 0.4032) * c
         cy = 88.0 + (78.5 - 88.0) * c
         dh = 108.0 * sc
@@ -99,8 +99,8 @@ class LoadingArt:
           self.blit(sx, 344, sw, 108, cx - dw * 0.5, cy - dh * 0.5, word_op, False, dw, dh)
       if lock >= 0.004:
         self.blit(448, 376, 144, 36, 232.0, 69.0, lock * (1.0 - full), False, 72.0, 18.0)
-      if t > 0.94:
-        wave = (t - 0.94) / 0.72
+      if t > 0.98:
+        wave = (t - 0.98) / 0.72
         wing_fade = 1.0 - full
         for i in range(28):
           v = i / 27.0
@@ -109,12 +109,12 @@ class LoadingArt:
             self.blit(0, 172 + i * 6, 800, 6, 68.0, 46.0 + i * 3.0, op, False, 400.0, 3.0)
     if full >= 0.004:
       self.blit(0, 0, 800, 168, 68.0, 46.0, full, False, 400.0, 84.0)
-    bar_in = smooth((t - 1.46) / 0.34)
+    bar_in = smooth((t - 1.50) / 0.34)
     if bar_in < 0.004:
       return
     self.blit(448, 348, 340, 16, 98.0, 147.0, 0.16 * bar_in, False, 340.0, 8.0)
     if progress is None or t < SEQ_INTRO:
-      cycle = ((max(0.0, t - 1.50)) / 1.80) % 1.0
+      cycle = ((max(0.0, t - 1.54)) / 1.80) % 1.0
       if cycle < (0.78 / 1.80):
         head = quint(cycle / (0.78 / 1.80))
         tail = 0.0
