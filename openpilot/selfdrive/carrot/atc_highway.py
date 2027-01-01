@@ -9,7 +9,8 @@ What it goes by, the first that applies:
 - the colored band on the road that leads to the route's exit or fork (pink, green): the navigation says its color, the Jetson sees which
   lane it is painted in.
 - Naver's lane guidance (from about 1 km before the point): which lanes go on along the route. With the car's lane known, the number of
-  changes is, too. Pockets are lanes that open only before the point: up to them the car waits in the lane beside.
+  changes is, too. Pockets are lanes that open only before the point: up to them the car waits in the lane beside. It leaves out a lane
+  for buses at any time of the day. The car never goes into one, but where the driver has, it stays while that one goes the same way.
 - the exit or fork itself (xTurnInfo 3 / 4): to the right up to the outermost lane, and into a lane that opens there only POCKET_M before
   it, so that the car does not leave at an earlier exit. To the left only from a lane known to be the third or farther: the first one
   may be for buses.
@@ -23,7 +24,7 @@ exit.) The other modes begin 160-350 m before it, 6-12 s at that speed.
 from dataclasses import dataclass, replace
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.carrot.lane_index import COLOR_SHIFT, POCKET_LEFT, POCKET_RIGHT, POCKET_SHIFT, PROVIDER_NAVER
+from openpilot.selfdrive.carrot.lane_index import BUS_ONLY, COLOR_SHIFT, POCKET_LEFT, POCKET_RIGHT, POCKET_SHIFT, PROVIDER_NAVER
 from openpilot.selfdrive.carrot.road_view import NO_LANE_M
 
 HOLD_S = 3.            # the motorway flag may be gone for that long
@@ -73,6 +74,7 @@ class Goable:
   right: int
   lanes: tuple
   distance: float
+  bus: tuple = ()       # lanes for buses left of those, which go the same way: not to be entered, nor left for them
 
 
 def goable(navi) -> Goable | None:
@@ -84,10 +86,25 @@ def goable(navi) -> Goable | None:
   lanes = tuple(i for i, info in enumerate(lane.turn_info, 1) if info >> 8 & 0xff)
   if not lanes or len(lanes) == lane.count:
     return None
+  lanes = tuple(i for i in lanes if not lane.etc_info[i - 1] & BUS_ONLY)
+  if not lanes:
+    return None
+  ways, first = lane.turn_info[lanes[0] - 1] >> 8 & 0xff, lanes[0]
+  while first > 1 and lane.etc_info[first - 2] & BUS_ONLY and lane.turn_info[first - 2] & ways:
+    first -= 1
   pockets = [info >> POCKET_SHIFT & 7 for info in lane.etc_info]
   left = next((i for i, p in enumerate(pockets) if p != POCKET_LEFT), lane.count)
   right = next((i for i, p in enumerate(reversed(pockets[left:])) if p != POCKET_RIGHT), lane.count - left)
-  return Goable(lane.count, left, right, lanes, float(lane.distance_m))
+  return Goable(lane.count, left, right, lanes, float(lane.distance_m), tuple(range(first, lanes[0])))
+
+
+def bus_lanes(navi) -> tuple[int, int]:
+  """How many lanes for buses there are from the left edge on, and how many lanes in all but the pockets; (0, 0): none, or not told"""
+  lane = navi.current if navi is not None else None
+  if lane is None or lane.provider != PROVIDER_NAVER or not lane.visible or len(lane.etc_info) != lane.count:
+    return 0, 0
+  buses = next((i for i, info in enumerate(lane.etc_info) if not info & BUS_ONLY), lane.count)
+  return (buses, sum(not info >> POCKET_SHIFT & 7 for info in lane.etc_info)) if buses else (0, 0)
 
 
 def lane_at_point(go: Goable, index: int, count: int) -> int:
@@ -230,6 +247,7 @@ class HighwayAtc:
       _Since(), (_Line(), _Line()), _Guide(), _Number(), _Since(), (_Beside(), _Beside()), (_Line(), _Line())
     self.double, self.double_at, self.wide_at, self.tight_at, self.tight, self.single, self.close = _Beside(), -1e9, -1e9, -1e9, 0., _Since(), _Since()
     self.second_at, self.far = -1e9, _Since()   # it was not the first lane
+    self.barred = False            # the lane to the left is for buses
 
   def _passed(self, info, distance, v_ego):
     """A fork or turn of the route lies behind us now."""
@@ -345,8 +363,13 @@ class HighwayAtc:
     here = self.number(0 if changing else index, estimate_left if not changing and self.since_join > JOIN_M else 0, v_ego * step,
                        left == 0 and left_s >= DASHED_S and not changing, second)
 
+    # (with the lane not known: on a road with one lane beside those for buses)
+    buses, lanes = bus_lanes(navi)
+    self.barred = buses > 0 and 0 < (index or here or lanes) <= buses + 1
+
     band = self.guide(color if not changing else '', view, now)
-    if band is not None and to_go > 0:
+    # (to the right not from a lane for buses that goes the same way, nor from one between it and the band)
+    if band is not None and to_go > 0 and not (band > 0 and go is not None and 1 in self._staying(go, turn_info, turn_distance)):
       if not band:
         return self._say(STAY, f'on the {color} line')
       if to_go >= END_S * max(v_ego, START_MIN_KPH / 3.6):
@@ -397,16 +420,17 @@ class HighwayAtc:
     v = max(v_ego, START_MIN_KPH / 3.6)
     side = FORKS.get(info, STAY)
     if go is not None and go.distance > 0:
+      bus = self._staying(go, info, distance)
       lane = lane_at_point(go, here, count)
       if lane and not index and self.outer and not free and lane < go.count - go.right:
         lane = 0                                    # the outermost lane cannot be that one
       if lane:
-        need = lanes_to_go(go, lane)
+        need = STAY if lane in bus else lanes_to_go(go, lane)
       elif go.lanes[0] == 2 and len(go.lanes) > 2:
         return STAY, 'lane not known'               # all but the first one: hardly the car's, and no reason to go all the way to the right
-      elif 1 not in go.lanes and go.count in go.lanes:
+      elif 1 not in go.lanes + bus and go.count in go.lanes:
         need = STAY if self.pocket else RIGHT       # the outermost lane is right in any case. (To the left it may be one for buses)
-      elif 1 not in go.lanes and go.count - go.right in go.lanes and go.distance > POCKET_M:
+      elif 1 not in go.lanes + bus and go.count - go.right in go.lanes and go.distance > POCKET_M:
         need = STAY if self.outer else RIGHT        # the last one before the pockets, while there are none yet
       else:
         return STAY, 'lane not known'
@@ -424,6 +448,11 @@ class HighwayAtc:
         return LEFT, f'fork left in {distance:.0f} m, lane {index}'
       return (STAY, 'outermost lane') if side == RIGHT else None   # (merging goes that way, too)
     return None
+
+  @staticmethod
+  def _staying(go, info, distance):
+    """The lanes for buses that need not be left: none with the route's exit close behind that point, from there it is far to the right"""
+    return () if FORKS.get(info) == RIGHT and 0 < distance < go.distance + POCKET_M else go.bus
 
   @staticmethod
   def _in_time(distance, v, lanes):
@@ -446,6 +475,8 @@ class HighwayAtc:
     return MERGING if self.merging else (ANY_LINE if self.any_line else TYPES)[self.side]
 
   def _say(self, side, why, any_line=None):
+    if side == LEFT and self.barred:
+      side, why = STAY, 'a lane for buses'
     self.any_line, self.merging = (any_line or {}).get(side, False), False
     if side != self.side:
       cloudlog.info(f"atc_highway: {TYPES[self.side]} -> {TYPES[side]} ({why})")

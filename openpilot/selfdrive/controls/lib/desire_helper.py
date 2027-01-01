@@ -2041,8 +2041,8 @@ class DesireHelper:
               if web_driving and not (asked.ready and (self.highway_line_ok if asked is self.highway_lane else
                                                        self._web_line_ok(carstate, stock_sample_fresh, blinker_state))):
                 start_gate = False   # never over a line not known to be dashed, never without its lamp seen answered
-              if web_driving and self.right_ahead_asked and route != blinker_state:
-                start_gate = False   # the route has just stopped asking for it
+              if web_driving and asked is self.highway_lane and route != blinker_state:
+                start_gate = False   # the route has just stopped asking for it (the lane there is one for buses, say)
               if self.auto_overtake_return_in_progress and not driver_enabled:
                 if self._auto_overtake_return_gate(carstate, modeldata, radarState, check_rear_approach=True) != ReturnGate.CLEAR:
                   start_gate = False
