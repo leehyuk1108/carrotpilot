@@ -587,6 +587,11 @@ class CarState(CarStateBase):
     self.vehicleNaviSchoolZoneControl = self.op_params.get_bool("VehicleNaviSchoolZoneControl")
     self.roundabout_hold_enabled = self._read_op_bool("RoundaboutLaneChangeHold", False)
     self.tunnel_hold_enabled = self._read_op_bool("TunnelLaneChangeHold", False)
+    self.roundabout_frames = 0
+    self.ccnc_signs_prev = 0
+    self.tunnel_notice_frames = 0
+    self.tunnel_banned = False
+    self.motorway_frames = 0
     self.vehicleSpeedCameraParamsCounter = 0
     self.vehicleNaviEvents = []
     self.ev4DeferredBumps = []
@@ -655,7 +660,7 @@ class CarState(CarStateBase):
     #self.rf_lateral = 0
 
     fingerprints_str = Params().get("FingerPrints")
-    fingerprints = ast.literal_eval(fingerprints_str)
+    fingerprints = ast.literal_eval(fingerprints_str) if fingerprints_str else {b: {} for b in range(8)}
     #print("fingerprints =", fingerprints)
     ecu_disabled = False
     if self.CP.openpilotLongitudinalControl and not (self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC):
@@ -3302,29 +3307,38 @@ class CarState(CarStateBase):
     self.vehicleNaviEvents = self.vehicleNaviEvents[:VEHICLE_NAVI_MAX_EVENTS]
 
   def _update_roundabout(self, ret):
-    signs = self.ccnc_0x162.get("SIGNS", 0) if self.ccnc_0x162 is not None else 0
-    if signs == 24 and self.ccnc_signs_prev != 24:
-      self.roundabout_frames = ROUNDABOUT_HOLD_FRAMES
+    ccnc_162 = getattr(self, "ccnc_0x162", None)
+    signs = ccnc_162.get("SIGNS", 0) if ccnc_162 is not None else 0
+    roundabout_frames = getattr(self, "roundabout_frames", 0)
+    if signs == 24 and getattr(self, "ccnc_signs_prev", 0) != 24:
+      roundabout_frames = ROUNDABOUT_HOLD_FRAMES
     self.ccnc_signs_prev = signs
-    self.roundabout_frames = max(self.roundabout_frames - 1, 0)
-    ret.naviRoundabout = bool(self.roundabout_hold_enabled and self.roundabout_frames > 0 and ret.vEgo < ROUNDABOUT_MAX_SPEED)
+    self.roundabout_frames = max(roundabout_frames - 1, 0)
+    ret.naviRoundabout = bool(getattr(self, "roundabout_hold_enabled", False) and self.roundabout_frames > 0 and ret.vEgo < ROUNDABOUT_MAX_SPEED)
 
   def _update_tunnel(self, ret, *, hda_fresh=True, sign_fresh=True, legacy_hold=False):
-    signs = self.ccnc_0x162.get("SIGNS", 0) if sign_fresh and self.ccnc_0x162 is not None else 0
-    self.tunnel_notice_frames = TUNNEL_NOTICE_FRAMES if signs == 16 else max(self.tunnel_notice_frames - 1, 0)
-    tunnel = hda_fresh and self.hda_info_4a3 is not None and self.hda_info_4a3.get("TunnelExist", 0) > 0
+    ccnc_162 = getattr(self, "ccnc_0x162", None)
+    signs = ccnc_162.get("SIGNS", 0) if sign_fresh and ccnc_162 is not None else 0
+    prev_notice = getattr(self, "tunnel_notice_frames", 0)
+    self.tunnel_notice_frames = TUNNEL_NOTICE_FRAMES if signs == 16 else max(prev_notice - 1, 0)
+    hda_4a3 = getattr(self, "hda_info_4a3", None)
+    tunnel = hda_fresh and hda_4a3 is not None and hda_4a3.get("TunnelExist", 0) > 0
+    tunnel_banned = getattr(self, "tunnel_banned", False)
     if not tunnel:
-      self.tunnel_banned = False
+      tunnel_banned = False
     elif self.tunnel_notice_frames > 0:
-      self.tunnel_banned = True
-    ret.naviTunnel = bool(self.tunnel_hold_enabled and (self.tunnel_banned or (tunnel and legacy_hold)))
+      tunnel_banned = True
+    self.tunnel_banned = tunnel_banned
+    ret.naviTunnel = bool(getattr(self, "tunnel_hold_enabled", False) and (self.tunnel_banned or (tunnel and legacy_hold)))
 
   def _update_motorway(self, cp, ret):
-    timestamp = self._vehicle_navi_message_timestamp(cp, self.hda_info_msg)
+    hda_msg = getattr(self, "hda_info_msg", None)
+    timestamp = self._vehicle_navi_message_timestamp(cp, hda_msg) if hda_msg is not None else 0
     age = getattr(cp, "_last_update_nanos", timestamp) - timestamp
+    hda_4a3 = getattr(self, "hda_info_4a3", None)
     motorway = (timestamp > 0 and 0 <= age <= VEHICLE_NAVI_POSITION_TIMEOUT_NS and
-                self.hda_info_4a3 is not None and int(self.hda_info_4a3.get("LinkClass", 0)) == 1)
-    self.motorway_frames = self.motorway_frames + 1 if motorway else 0
+                hda_4a3 is not None and int(hda_4a3.get("LinkClass", 0)) == 1)
+    self.motorway_frames = getattr(self, "motorway_frames", 0) + 1 if motorway else 0
     ret.naviMotorway = bool(self.motorway_frames >= MOTORWAY_CONFIRM_FRAMES)
 
   def _update_vehicle_navi_events(self, cp, ret, speed_limit_cam, cp_alt=None):
@@ -4429,7 +4443,7 @@ class CarState(CarStateBase):
       if radar is not None:
         parsers[Bus.radar] = radar
         self.gv80_radar = Gv80CornerRadar()
-    if self is not None and CP.carFingerprint in (CAR.KIA_K8_HEV_PE, CAR.KIA_K8_HEV_1ST_GEN, CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE):
+    if self is not None and CP.carFingerprint in (CAR.KIA_K8_HEV_PE, CAR.GENESIS_GV80_PE):
       self.stock_can = StockCan(parsers[Bus.pt], parsers[Bus.cam], parsers[Bus.alt])
     if not (ev4_navi or wrapped_navi):
       navi_parser = CANParser(CANFD_NAVI_TBT_DBC, [(CANFD_NAVI_TBT_MSG, math.nan)], CAN.ECAN)

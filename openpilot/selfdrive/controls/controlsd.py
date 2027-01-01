@@ -326,20 +326,22 @@ class Controls:
     parallax_action = parallax.request(self.sm, CS, CC.longActive, now)
     parallax_steers = self.parallax_steering.select(now, CS, model_v2.meta, parallax_action, CC.latActive, parallax.line_beside(self.sm, now))
     now_boot_ns = lane_boottime_ns()
-    guide = (CC.latActive and self.wide_turn_guide_mode == 2
+    wide_turn_mode = getattr(self, "wide_turn_guide_mode", 0)
+    hipass_mode = getattr(self, "hipass_guide_mode", 0)
+    guide = (CC.latActive and wide_turn_mode == 2
              and hasattr(model_v2, "turnGuide") and model_v2.turnGuide.mode == 2
              and self.sm.all_checks(['carState', 'modelV2'])
              and 0 <= now_boot_ns - self.sm.logMonoTime['carState'] < 150_000_000)
-    hipass = (CC.latActive and self.hipass_guide_mode == 2
+    hipass = (CC.latActive and hipass_mode == 2
               and hasattr(model_v2, "hiPassGuide") and model_v2.hiPassGuide.mode == 2)
     if not CC.latActive:
       new_desired_curvature = self.curvature
     elif parallax_steers:
       new_desired_curvature = self.parallax_steering.curvature(CS, model_v2.meta, parallax_action, self.desired_curvature, DT_CTRL)
       if guide:
-        new_desired_curvature = guide_target(new_desired_curvature, model_v2, CS, now_boot_ns, self.params, mode=self.wide_turn_guide_mode)
+        new_desired_curvature = guide_target(new_desired_curvature, model_v2, CS, now_boot_ns, self.params, mode=wide_turn_mode)
       elif hipass:
-        new_desired_curvature = hipass_target(new_desired_curvature, model_v2, CS, self.sm, now_boot_ns, self.params, mode=self.hipass_guide_mode)
+        new_desired_curvature = hipass_target(new_desired_curvature, model_v2, CS, self.sm, now_boot_ns, self.params, mode=hipass_mode)
     elif self.is_vw_meb:
       # VW MEB(ID.4/ID.5): 기본은 레인리스(raw 모델곡률 = infiniteCable2 동일).
       # carrot 횡플래너가 레인모드 활성(lat_plan.useLaneLines, UseLaneLineSpeed>0 & 차선감지)일 때만
@@ -351,9 +353,9 @@ class Controls:
       else:
         new_desired_curvature = float(model_v2.action.desiredCurvature)  # raw 모델곡률 (if2 기본과 동일)
         if guide:
-          new_desired_curvature = guide_target(new_desired_curvature, model_v2, CS, now_boot_ns, self.params, mode=self.wide_turn_guide_mode)
+          new_desired_curvature = guide_target(new_desired_curvature, model_v2, CS, now_boot_ns, self.params, mode=wide_turn_mode)
         elif hipass:
-          new_desired_curvature = hipass_target(new_desired_curvature, model_v2, CS, self.sm, now_boot_ns, self.params, mode=self.hipass_guide_mode)
+          new_desired_curvature = hipass_target(new_desired_curvature, model_v2, CS, self.sm, now_boot_ns, self.params, mode=hipass_mode)
     elif self.lanefull_mode_enabled:
       if len(lat_plan.curvatures) == 0:
         new_desired_curvature = self.curvature
@@ -372,9 +374,9 @@ class Controls:
       target_curvature = model_v2.action.desiredCurvature + clamp_kappa
       if not clamp_kappa:
         if guide:
-          target_curvature = guide_target(target_curvature, model_v2, CS, now_boot_ns, self.params, mode=self.wide_turn_guide_mode)
+          target_curvature = guide_target(target_curvature, model_v2, CS, now_boot_ns, self.params, mode=wide_turn_mode)
         elif hipass:
-          target_curvature = hipass_target(target_curvature, model_v2, CS, self.sm, now_boot_ns, self.params, mode=self.hipass_guide_mode)
+          target_curvature = hipass_target(target_curvature, model_v2, CS, self.sm, now_boot_ns, self.params, mode=hipass_mode)
       if self.straight_stop is not None:
         if (model_ok and not clamp_lane_changing and not clamp_kappa and not self.clamp_steer.demand
             and not CC.leftBlinker and not CC.rightBlinker):
@@ -497,6 +499,8 @@ class Controls:
     # 1-minute segments (#71, #72: 8.6 s and 2.5 s of turning 0.55-0.73 m/s^2 more than asked with no torque to
     # unwind); Bolt 9044720b kept it False, so the integrator never froze while the steering rate limit cut the torque.
     if not (self.sm['selfdriveState'].active or CC.latActive):
+      if getattr(self, "hkg_torque_fixes", False):
+        self.last_published_torque = None
       return
     CO = self.sm['carOutput']
     if self.is_vw_meb:
@@ -511,12 +515,11 @@ class Controls:
       prev_cmd_torque = getattr(self, "last_published_torque", None)
       ref_torque = CC.actuators.torque if prev_cmd_torque is None else prev_cmd_torque
       self.steer_limited_by_safety = abs(ref_torque - CO.actuatorsOutput.torque) > 1e-2
+      self.last_published_torque = float(CC.actuators.torque) if CC.latActive else None
     else:
       self.steer_limited_by_safety = abs(CC.actuators.torque - CO.actuatorsOutput.torque) > 1e-2
 
   def publish(self, CC, lac_log):
-    if getattr(self, "hkg_torque_fixes", False):
-      self.last_published_torque = float(CC.actuators.torque) if CC.latActive else None
     CS = self.sm['carState']
 
     # Orientation and angle rates can be useful for carcontroller

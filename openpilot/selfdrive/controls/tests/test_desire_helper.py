@@ -10,6 +10,9 @@ def test_model_lane_move_idle_check():
   helper = DesireHelper()
   assert helper.nobody_asks("none")
   assert not helper.nobody_asks("fork right")
+  helper.carrot_lane_change_count = 3
+  assert not helper.nobody_asks("none")
+  helper.carrot_lane_change_count = 0
   helper.auto_turn_signal = log.LaneChangeDirection.left
   assert not helper.nobody_asks("none")
 
@@ -18,6 +21,7 @@ def test_model_lane_move_idle_check():
   "auto_overtake_in_progress",
   "auto_overtake_return_pending",
   "auto_overtake_return_in_progress",
+  "centerline_return_active",
 ])
 def test_model_lane_move_waits_for_overtake_and_return(phase):
   helper = DesireHelper(has_rear_bsm=True)

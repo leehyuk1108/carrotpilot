@@ -1666,6 +1666,7 @@ class DesireHelper:
       self.desire == log.Desire.none and none == self.blinker_hold_direction == self.auto_change == self.bsm_abort_alert and \
       self.auto_turn_signal == none and not self.auto_overtake_in_progress and \
       not self.auto_overtake_return_pending and not self.auto_overtake_return_in_progress and \
+      not self.centerline_return_active and self.carrot_lane_change_count == 0 and \
       self._atc_side(atc_type) == BLINKER_NONE
 
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *, stock_sample_fresh=False,

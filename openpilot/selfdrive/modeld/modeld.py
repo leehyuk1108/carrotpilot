@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import gc
+import math
 import os
 import signal
 os.environ['GMMU'] = '0' # for usbgpu fast loading, noop for qcom

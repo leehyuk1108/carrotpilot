@@ -1385,8 +1385,8 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         nav_icon_available = nav_active or vehicle_navi_available
 
         # hdpuse carrot
-        params = getattr(CS, 'control_params', None) or Params()
-        hdp_use = params.get_int("HDPuse")
+        params = getattr(CS, 'control_params', None)
+        hdp_use = params.get_int("HDPuse") if params is not None else int(Params().get("HDPuse") or 0)
         hdp_active = False
         if hdp_use == 1:
           hdp_active = cruise_enabled and nav_active
