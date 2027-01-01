@@ -1,3 +1,4 @@
+import numpy as np
 from opendbc.car import structs, Bus
 from opendbc.can.parser import CANParser
 from opendbc.car.common.conversions import Conversions as CV
@@ -16,12 +17,14 @@ class CarState(CarStateBase):
     ret = structs.CarState()
 
     # car speed
-    self.parse_wheel_speeds(ret,
+    ret.wheelSpeeds = self.get_wheel_speeds(
       cp.vl['Dyn4_FRE']['P263_VehV_VPsvValWhlFrtL'],
       cp.vl['Dyn4_FRE']['P264_VehV_VPsvValWhlFrtR'],
       cp.vl['Dyn4_FRE']['P265_VehV_VPsvValWhlBckL'],
       cp.vl['Dyn4_FRE']['P266_VehV_VPsvValWhlBckR'],
     )
+    ret.vEgoRaw = float(np.mean([ret.wheelSpeeds.fl, ret.wheelSpeeds.fr, ret.wheelSpeeds.rl, ret.wheelSpeeds.rr]))
+    ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
     ret.yawRate = cp_adas.vl['HS2_DYN_UCF_MDD_32D']['VITESSE_LACET_BRUTE'] * CV.DEG_TO_RAD
     ret.standstill = bool(cp_adas.vl['HS2_DYN_UCF_MDD_32D']['VEHICLE_STANDSTILL'])
 

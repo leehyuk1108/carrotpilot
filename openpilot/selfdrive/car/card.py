@@ -716,10 +716,12 @@ class Car:
       ints += ('VehicleNaviCanControl', 'VehicleNaviCurveSpeedFactor', 'AutoCurveSpeedLowerLimit', 'VehicleNaviCurveCtrlEnd',
                'AutoNaviSpeedCtrlMode', 'EnableCornerRadar', 'CanfdBlinkerKickMode', 'HyundaiCameraSCC',
                'AutoCruiseControl', 'SpeedFromPCM', 'PaddleMode', 'LaneLineCheck', 'CcncClusterDisplay',
-               'CcncTrafficBackground', 'CanfdReverseBvmSide')
+               'CcncTrafficBackground', 'CanfdReverseBvmSide', 'VNaviCurveControl', 'VNaviCurveSpeedFactor',
+               'VNaviCurveCtrlEnd', 'StopGoLongAssist')
       bools = ('VehicleNaviSchoolZoneControl', 'VehicleNaviRampCurveControl', 'VehicleNaviDecelCancel', 'VehicleNaviDecelCancelBox',
                'VehicleNaviDecelCancelMobileZone', 'VehicleNaviDecelCancelBump', 'VehicleNaviDecelCancelUnknown',
-               'VehicleNaviDecelCancelEarlyWarning', 'VehicleNaviSectionAvgControl')
+               'VehicleNaviDecelCancelEarlyWarning', 'VehicleNaviSectionAvgControl', 'VNaviRouteDrive',
+               'VNaviRampCurveControl', 'SmoothLeadStop', 'SmoothFinalStop', 'CanfdBlinkerKick')
     elif brand == 'mazda':
       ints = ('SpeedFromPCM',)
     elif brand not in ('toyota', 'honda'):

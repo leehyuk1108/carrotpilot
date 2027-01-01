@@ -368,7 +368,7 @@ class CarInterface(CarInterfaceBase):
       ret.steerActuatorDelay = 0.2
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
 
-    elif candidate == CAR.BUICK_LACROSSE:
+    elif candidate in (CAR.BUICK_LACROSSE, CAR.BUICK_REGAL, CAR.CADILLAC_ATS, CAR.HOLDEN_ASTRA):
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
 
     elif candidate == CAR.CADILLAC_ESCALADE:
