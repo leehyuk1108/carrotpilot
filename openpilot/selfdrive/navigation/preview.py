@@ -22,12 +22,11 @@ def preview_fresh(path=PREVIEW_PATH, max_age=PREVIEW_MAX_AGE):
 
 def diagnostic_provenance(sm, now, passed=None):
   """Snapshot original context deadlines, never renew guidance for a status file. passed: the PassedInstruction in use, if any."""
-  from openpilot.selfdrive.navigation.provenance import SOURCES, ROUTE_MAX_AGE, TBT_MAX_AGE, context_ready, fresh, passed_instruction, route_point_limit
+  from openpilot.selfdrive.navigation.provenance import ROUTE_MAX_AGE, TBT_MAX_AGE, context_ready, fresh, passed_instruction, route_valid
   try:
     route = sm['navRoute']
     received = sm.recv_time['navRoute']
-    if (not sm.valid['navRoute'] or route.navigationSource not in SOURCES or not route.carrotRouteId
-        or not 2 <= len(route.coordinates) <= route_point_limit(route.navigationSource)
+    if (not sm.valid['navRoute'] or not hasattr(route, 'carrotRouteId') or not route_valid(route)
         or not fresh(received, now, ROUTE_MAX_AGE)):
       return {}
     expires = received + ROUTE_MAX_AGE

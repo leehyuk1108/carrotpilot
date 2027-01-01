@@ -13,8 +13,9 @@ from openpilot.selfdrive.navigation.pmtiles import PMTiles
 from openpilot.selfdrive.navigation.preview import diagnostic_provenance, write_preview, preview_fresh, WEB_DEMAND_MAX_AGE, WEB_DEMAND_PATH
 from openpilot.selfdrive.navigation.renderer import SIZE, MapRenderer, Position
 from openpilot.selfdrive.navigation.route import RouteTracker, route_coordinates
-from openpilot.selfdrive.navigation.provenance import context_ready, passed_instruction, route_point_limit
+from openpilot.selfdrive.navigation.provenance import VEHICLE_NAVI_SOURCE, context_ready, passed_instruction, route_point_limit
 from openpilot.selfdrive.navigation.map_frame import write_frame
+from openpilot.selfdrive.navigation.vehicle_navi_route import VehicleNaviRouteSynthesizer
 
 
 def render_interval(cpu_seconds):
@@ -67,12 +68,15 @@ def main():
   diagnostics = RuntimeDiagnostics('mapsd', cloudlog.event, interval=5.)
   rk = Ratekeeper(10., print_delay_threshold=None)
   route, tracker, archive, renderer = np.empty((0, 2)), None, None, None
+  synthesizer = VehicleNaviRouteSynthesizer()
+  vnavi_route_drive = False
   retry_at = next_render = next_preview = 0.
   local, local_after = False, 0.
   kept = False  # a PassedInstruction was used, and the map has not been drawn for another one since
   roads = road_file()
   was_ready = False
   route_id = 0
+  route_source = ''
   moved_at = None
 
   def passed(now):
@@ -85,23 +89,33 @@ def main():
     while True:
       sm.update(0)
       now = time.monotonic()
-      if sm['navRoute'].carrotRouteId != route_id:
+      current_source = getattr(sm['navRoute'], 'navigationSource', '') if sm.valid['navRoute'] else ''
+      if sm['navRoute'].carrotRouteId != route_id or current_source != route_source:
         route_id = sm['navRoute'].carrotRouteId
-        route = route_coordinates(sm['navRoute']) if sm.valid['navRoute'] else np.empty((0, 2))
-        tracker = RouteTracker(route) if (route_id and 2 <= len(route) <= route_point_limit(sm['navRoute'].navigationSource)
-                                         and np.isfinite(route).all()) else None
+        route_source = current_source
+        synthesizer.reset()
+        if route_source == VEHICLE_NAVI_SOURCE:
+          route = np.empty((0, 2))
+          tracker = None
+        else:
+          route = route_coordinates(sm['navRoute']) if sm.valid['navRoute'] else np.empty((0, 2))
+          tracker = RouteTracker(route) if (route_id and 2 <= len(route) <= route_point_limit(route_source)
+                                           and np.isfinite(route).all()) else None
         next_render = 0.
+      step_driven = driven(sm, now, now - moved_at) if moved_at is not None else 0.
       if tracker is not None and moved_at is not None:
-        tracker.travel(driven(sm, now, now - moved_at))
+        tracker.travel(step_driven)
       moved_at = now
       gps = position.update(sm)
       guided = context_ready(sm, now)
-      fresh_tbt = guided or passed(now) is not None
+      passed_inst = None if guided else passed(now)
+      fresh_tbt = guided or passed_inst is not None
       kept |= fresh_tbt and not guided
       # Navigation without usable position/instruction immediately publishes black.
       if now >= demand_checked:
         demand = (params.get_bool('UsbGpuActive') or jetlink_map_demand(now=now) or
                   params.get_int('ClusterHudScreenMode') == 7 or preview_fresh(WEB_DEMAND_PATH, WEB_DEMAND_MAX_AGE))
+        vnavi_route_drive = params.get_bool('VNaviRouteDrive')
         file = road_file()
         if file != roads:
           roads, local_after = file, 0.
@@ -112,9 +126,13 @@ def main():
           if archive is not None:
             archive.close()
           archive = renderer = None
+          synthesizer.reset()
           retry_at = next_render = 0.
         demand_checked = now + 1.
-      ready = demand and tracker is not None and gps is not None and fresh_tbt
+      stock_mode = bool(vnavi_route_drive and route_id and route_source == VEHICLE_NAVI_SOURCE and tracker is None)
+      if not stock_mode:
+        synthesizer.reset()
+      ready = demand and (tracker is not None or stock_mode) and gps is not None and fresh_tbt
       if ready and guided and kept:
         next_render, kept = 0., False  # the next model must not wait for its map longer than without that instruction
       if now >= next_render or (was_ready and not ready):
@@ -122,7 +140,9 @@ def main():
         rendered_context = diagnostic_provenance(sm, started, passed(started))
         image.fill(0)
         valid = False
-        reason = 'idle' if not demand else 'route' if tracker is None else 'position' if gps is None else 'instruction' if not fresh_tbt else 'tiles'
+        rendered_points = len(route)
+        reason = ('idle' if not demand else 'route' if (tracker is None and not stock_mode)
+                  else 'position' if gps is None else 'instruction' if not fresh_tbt else 'tiles')
         try:
           if ready and now >= retry_at:
             if renderer is None:
@@ -132,13 +152,28 @@ def main():
                 archive = PMTiles(RemoteTiles())
               archive_created = now
               renderer = MapRenderer(archive)
-            pose = tracker.update_pose(gps.longitude, gps.latitude, gps.speed * (now - gps.time), fix=gps.fix_time)
+            if tracker is not None:
+              pose = tracker.update_pose(gps.longitude, gps.latitude, gps.speed * (now - gps.time), fix=gps.fix_time)
+              render_route = route
+            else:
+              active_inst = sm['navInstructionCarrot'] if guided else passed(started)
+              synthesized = synthesizer.synthesize(gps, active_inst, renderer, now=started, driven_m=step_driven)
+              if synthesized is not None:
+                render_route, pose = synthesized
+                rendered_points = len(render_route)
+              else:
+                render_route, pose = None, None
             # Fetch only the current view; do not prefetch a whole country/route.
-            if pose is not None:
+            if pose is not None and render_route is not None:
               lon, lat, bearing = pose
-            result = renderer.render(Position(lat, lon, bearing), route) if pose is not None else None
+              result = renderer.render(Position(lat, lon, bearing), render_route)
+            else:
+              result = None
             valid = result is not None and result.valid
-            reason = 'ready' if valid else 'route_position' if pose is None else 'tiles'
+            reason = ('ready' if valid
+                      else 'tiles' if (tracker is None and pose is None and synthesizer.last_failure == 'tiles')
+                      else 'route_match' if (tracker is None and pose is None)
+                      else 'route_position' if pose is None else 'tiles')
             if valid:
               image = result.image
             elif local and result is not None and not result.complete:
@@ -182,8 +217,8 @@ def main():
                         provenance=current_context, rendered_at=started)
           next_preview = finished + .5
         diagnostics.record(render_ms=(finished - started) * 1000, cpu_ms=cpu * 1000,
-                           context={'map_valid': valid, 'route_points': len(route), 'interval': render_interval(cpu),
-                                    'parked_position_hold': position.held})
+                           context={'map_valid': valid, 'route_points': rendered_points, 'interval': render_interval(cpu),
+                                    'parked_position_hold': position.held, 'stock_navi_route': stock_mode})
       was_ready = ready
       rk.keep_time()
   finally:

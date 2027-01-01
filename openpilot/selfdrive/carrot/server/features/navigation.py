@@ -21,8 +21,8 @@ MAX_RESPONSE = 1024 * 1024
 MAX_STATUS = 65536
 MODEL_STATUS_PATH = Path('/dev/shm/carrot-jetlink-model.json')
 MODEL_STATUS_MAX_AGE = 2.5
-SOURCE_INPUTS = {'network': frozenset(('network-v1', 'network-v2')), 'navdy': frozenset(('navdy',))}
-MAP_REASONS = frozenset(('ready', 'idle', 'route', 'position', 'instruction', 'tiles',
+SOURCE_INPUTS = {'network': frozenset(('network-v1', 'network-v2', 'vehicle-navi')), 'navdy': frozenset(('navdy', 'vehicle-navi'))}
+MAP_REASONS = frozenset(('ready', 'idle', 'route', 'route_match', 'position', 'instruction', 'tiles',
                          'route_position', 'context_changed', 'slow', 'waiting', 'offroad'))
 INPUT_REASONS = frozenset(('ready', 'unsupported_model', 'navigation_not_yet_available',
                            'route_unavailable', 'tbt_unavailable', 'context_expired',

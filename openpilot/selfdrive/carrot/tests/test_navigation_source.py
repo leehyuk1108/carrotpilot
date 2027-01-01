@@ -17,7 +17,9 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from openpilot.common.constants import CV
+from openpilot.common.tbt_signal import StockTurnResumeGuard
 from openpilot.selfdrive.carrot.atc_highway import HighwayAtc
+from openpilot.selfdrive.carrot.speed_calib import camera_target_kph
 from openpilot.selfdrive.carrot.carrot_navi_control import parse_carrot_navi_control
 from openpilot.selfdrive.carrot.pass_conditions import ROAD_MAX_NS
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
@@ -71,7 +73,8 @@ def services(tmp_path):
            "GPSSources": GPSSources, "RoutePublication": RoutePublication,
            "parse_carrot_navi_control": parse_carrot_navi_control, "ROAD_MAX_NS": ROAD_MAX_NS,
            "LaneIndexEstimator": LaneIndexEstimator, "fill_lane_estimate": fill_lane_estimate,
-           "HighwayAtc": HighwayAtc,
+           "HighwayAtc": HighwayAtc, "StockTurnResumeGuard": StockTurnResumeGuard,
+           "camera_target_kph": camera_target_kph,
            "stock_lane_codes": stock_lane_codes, "stock_lane_sample_fresh": stock_lane_sample_fresh, "road_view": road_view, "road_edges": road_edges,
            "deceleration_candidates": deceleration_candidates, "e2e_speed_camera_cap": e2e_speed_camera_cap, "os": os,
            "read_navigation_pair": lambda params: (params.get_int("CarrotNaviSource"),

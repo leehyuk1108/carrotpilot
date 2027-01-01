@@ -54,8 +54,10 @@ def navigation_model():
 
 
 def korea():
-  """The best this comma knows: its language, or the routes of TMAP and Naver Map from the phone."""
-  return 'ko' in str(get_param_value('LanguageSetting', '') or '') or str(get_param_value('CarrotNaviSource', 0)) in ('1', '2')
+  """The best this comma knows: its language, Korean stock-navi route driving, or the routes of TMAP and Naver Map from the phone."""
+  return ('ko' in str(get_param_value('LanguageSetting', '') or '')
+          or str(get_param_value('CarrotNaviSource', 0)) in ('1', '2')
+          or get_param_value('VNaviRouteDrive', False) is True)
 
 
 def automatic():

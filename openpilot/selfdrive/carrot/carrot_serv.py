@@ -332,12 +332,17 @@ class CarrotServ:
     self.vNaviRouteDrive = False
     self.vNaviAllowWithoutLong = False
     self.last_atc_from_stock = False
-    self.stock_turn_resume = StockTurnResumeGuard()
+    from openpilot.common.tbt_signal import StockTurnResumeGuard as _StockTurnResumeGuard
+    self.stock_turn_resume = _StockTurnResumeGuard()
     self.vNaviJunctionAssist = False
     self.gpsSpeedRatio = 0.0
     self.vehicle_navi_tbt_active = False
     self.vehicle_navi_tbt_hold = None
     self.vehicle_navi_tbt_display_type = 0
+    self.vehicle_navi_guidance = None
+    self.stock_noo_route_id = 0
+    self.stock_noo_published_id = 0
+    self.stock_noo_next_publish = 0.0
     self.ramp_post_exit_arm = None
     self.ramp_post_exit_hold = None
     self.vehicle_bump_hold_dist = 0.0
@@ -855,7 +860,47 @@ class CarrotServ:
       return (3 if side == 1 else 4), distance
     return None
 
+  @staticmethod
+  def _vehicle_navi_tbt_maneuver(display_type, turn_info):
+    if turn_info == 11:
+      return "fork", ""
+    if display_type in (0x47, 0x0D) and turn_info == 1:
+      return "turn", "slight left"
+    if display_type in (0xA4, 0x11, 0x51, 0x93, 0x95) or (display_type == 0x2C and turn_info in (2, 4)):
+      return "off ramp", "right"
+    if display_type == 0xA1:
+      return "on ramp", "right"
+    return {
+      1: ("turn", "left"),
+      2: ("turn", "right"),
+      3: ("fork", "left"),
+      4: ("fork", "right"),
+      5: ("fork", "left"),
+      6: ("continue", "straight"),
+      7: ("turn", "uturn"),
+      8: ("continue", "straight"),
+    }.get(int(turn_info), ("invalid", ""))
+
+  def _stock_noo_observation_ns(self, sm, cs):
+    if (not self.vNaviRouteDrive or self.external_navigation_active or self._external_navigation_connected() or
+        cs is None or not bool(getattr(cs, "vehicleNaviAvailable", False)) or
+        not bool(getattr(cs, "canValid", True)) or bool(getattr(cs, "canTimeout", False))):
+      return 0
+    if sm is not None and hasattr(sm, "valid") and "carState" in sm.valid and not sm.valid["carState"]:
+      return 0
+    if sm is not None and hasattr(sm, "alive") and "carState" in sm.alive and not sm.alive["carState"]:
+      return 0
+    now_s = time.monotonic()
+    now_ns = max(1, time.monotonic_ns())
+    recv_s = float(sm.recv_time.get("carState", 0.0)) if (sm is not None and hasattr(sm, "recv_time")) else 0.0
+    if recv_s > 0.0:
+      if not (0.0 <= now_s - recv_s < 2.0):
+        return 0
+      return max(1, min(now_ns, int(recv_s * 1e9)))
+    return now_ns
+
   def _apply_vehicle_navi_tbt(self, CS, delta_dist=0.0, *, sm=None):
+    self.vehicle_navi_guidance = None
     if (not self.vNaviRouteDrive or self.external_navigation_active
         or self.xTurnInfo >= 0 or getattr(self, "nGoPosDist", 0) > 0 or CS is None):
       self.vehicle_navi_tbt_hold = None
@@ -916,6 +961,22 @@ class CarrotServ:
     if self.vehicle_navi_tbt_active:
       self.szTBTMainText = ""
       self.vehicle_navi_tbt_active = False
+    self.vehicle_navi_tbt_display_type = 0
+    if (bool(getattr(CS, "vehicleNaviAvailable", False)) and
+        bool(getattr(CS, "canValid", True)) and not bool(getattr(CS, "canTimeout", False))):
+      lang = getattr(self, "lang", "ko")
+      if turn_info == 9 and turn_dist >= 0.0:
+        self.vehicle_navi_guidance = ("continue", "straight", float(turn_dist), "")
+      elif turn_info == 10 and turn_dist >= 0.0:
+        r_label = {"ko": "회전교차로", "en": "Roundabout", "zh": "环岛"}.get(lang, "Roundabout")
+        self.vehicle_navi_guidance = ("roundabout", "right", float(turn_dist), r_label)
+      elif turn_info == 12 and display_type == 0x44 and 0.0 <= turn_dist <= 100.0:
+        s_label = {"ko": "4시 방향 우회전", "en": "Sharp right", "zh": "4点钟方向右转"}.get(lang, "Sharp right")
+        self.vehicle_navi_guidance = ("turn", "sharp right", float(turn_dist), s_label)
+      elif (turn_info == -1 and bool(getattr(CS, "vehicleNaviCurveRouteActive", False)) and
+            int(getattr(CS, "vehicleNaviCurveRouteState", 0)) == 1 and
+            not (int(getattr(CS, "vehicleNaviTurnSource", 0)) == 1 and display_type in cancel_display_types)):
+        self.vehicle_navi_guidance = ("continue", "straight", 1000.0, "")
 
   def _vehicle_school_zone_enabled(self, CS):
     if not CS.schoolZoneActive:
@@ -2274,7 +2335,6 @@ class CarrotServ:
     self.active_sdi_count = max(self.active_sdi_count - 1, 0)
     self.active_kisa_count = max(self.active_kisa_count - 1, 0)
     navigation_source_changed = self._update_navigation_source()
-    model_route = self._publish_model_route(sm, pm)  # with the connection as it was just found: a lost phone's route goes now
     if not self.external_navigation_active and CS is not None and CS.speedLimit > 0:
       self.nRoadLimitSpeed = CS.speedLimit
     road_speed_limit_changed = self.nRoadLimitSpeed != self.nRoadLimitSpeed_last
@@ -2320,6 +2380,7 @@ class CarrotServ:
       self.xDistToTurnNext = 0
       self.xTurnInfoNext = -1
     self._apply_vehicle_navi_tbt(CS, delta_dist, sm=sm)
+    model_route = self._publish_model_route(sm, pm)  # external navigation wins; stock-navi NOO activates only when no external route is connected
 
     now_mono = time.monotonic()
     sdi_speed = 250
@@ -2403,11 +2464,13 @@ class CarrotServ:
     requires_long = bool(self.last_atc_from_stock and not self.vNaviAllowWithoutLong)
     recv_cc = sm.recv_time.get("carControl", 0.0) if hasattr(sm, "recv_time") else 0.0
     cc_fresh = (recv_cc <= 0.0) or (0.0 <= now_mono - recv_cc < 0.35)
+    sm_valid = getattr(sm, "valid", None)
+    sm_alive = getattr(sm, "alive", None)
     long_active = bool(
       requires_long and CS is not None and
-      sm.valid.get("carControl", False) and sm.alive.get("carControl", False) and cc_fresh and
+      (sm_valid is None or sm_valid.get("carControl", False)) and (sm_alive is None or sm_alive.get("carControl", False)) and cc_fresh and
       sm["carControl"].longActive and
-      sm.valid.get("carState", False) and sm.alive.get("carState", False) and
+      (sm_valid is None or sm_valid.get("carState", False)) and (sm_alive is None or sm_alive.get("carState", False)) and
       not getattr(CS, "brakePressed", False)
     )
     held_only = bool(self.vehicle_navi_tbt_hold is not None)
@@ -2477,7 +2540,7 @@ class CarrotServ:
     # vNAVI 순정 내비 커브 감속 & 분기 보조 (모드 1·2: OSM 분리, 모드 3: 실험적 동시 사용)
     vnavi_curve_speed = self._vehicle_navi_curve_speed(CS) if CS is not None else 250.0
     vnavi_curve_is_ramp = bool(CS is not None and vnavi_curve_speed < 250.0 and getattr(CS, "vehicleNaviCurveIsRamp", False))
-    ramp_road_allowed = bool(CS is not None and sm.valid.get("carState", False) and getattr(CS, "vehicleNaviCurveRoadAllowed", False))
+    ramp_road_allowed = bool(CS is not None and (sm_valid is None or sm_valid.get("carState", False)) and getattr(CS, "vehicleNaviCurveRoadAllowed", False))
     ramp_post_exit_speed = self._update_ramp_post_exit_hold(
       CS, v_ego * 3.6, delta_dist, ramp_road_allowed, vnavi_curve_speed, vnavi_curve_is_ramp, now_mono,
     )
@@ -2805,6 +2868,39 @@ class CarrotServ:
       return
 
     if not self._external_navigation_connected():
+      if getattr(model_route, 'source', '') == 'vehicle-navi' and getattr(model_route, 'generation', 0) > 0:
+        instruction = inst.navInstructionCarrot
+        instruction.carrotRouteId = instruction.instructionMonoTime = instruction.distanceMonoTime = 0
+        instruction.navigationSource = ''
+        if speed is None or model_route.observed <= 0:
+          return
+        if getattr(self, 'vehicle_navi_tbt_active', False) and self.xTurnInfo > 0:
+          nav_type, modifier = self._vehicle_navi_tbt_maneuver(getattr(self, 'vehicle_navi_tbt_display_type', 0), self.xTurnInfo)
+          dist = float(self.xDistToTurn)
+          label = self.szTBTMainText
+          unsided = (self.xTurnInfo == 11)
+        elif getattr(self, 'vehicle_navi_guidance', None) is not None:
+          nav_type, modifier, dist, label = self.vehicle_navi_guidance
+          unsided = False
+        else:
+          return
+        if nav_type == 'invalid':
+          return
+        command = valhalla_type(nav_type, modifier)
+        if dist < 0.0 and command is not None and command > 6:
+          inst.valid = True
+          instruction.navigationSource = PassedInstruction('vehicle-navi', model_route.generation, model_route.observed,
+                                                           nav_type, modifier, 0.0).text()
+          return
+        inst.valid = True
+        instruction.maneuverDistance = float(max(0.0, dist))
+        instruction.maneuverPrimaryText = label
+        instruction.maneuverType = nav_type
+        instruction.maneuverModifier = modifier
+        instruction.carrotRouteId = model_route.generation
+        instruction.navigationSource = 'vehicle-navi'
+        instruction.instructionMonoTime = instruction.distanceMonoTime = model_route.observed
+        instruction.allManeuvers = [] if unsided else [{'distance': float(max(0.0, dist)), 'type': nav_type, 'modifier': modifier}]
       return
     instruction = inst.navInstructionCarrot
     instruction.carrotRouteId = instruction.instructionMonoTime = instruction.distanceMonoTime = 0
@@ -2862,9 +2958,17 @@ class CarrotServ:
       instruction.navigationSource = passed[3].text()
 
   def _publish_model_route(self, sm, pm):
+    from openpilot.cereal import messaging
+    from openpilot.selfdrive.navigation.provenance import EXTERNAL_SOURCES, VEHICLE_NAVI_SOURCE, SelectedRoute
     if not hasattr(self, 'model_routes'):
       self.model_routes = RoutePublication()
     self.navdy_model_navigation = None
+    cs = sm['carState'] if (isinstance(sm, dict) and 'carState' in sm) else getattr(sm, 'carState', None)
+    if cs is None and sm is not None and hasattr(sm, '__getitem__') and hasattr(sm, 'valid') and isinstance(sm.valid, dict) and 'carState' in sm.valid:
+      cs = sm['carState']
+    obs_ns = self._stock_noo_observation_ns(sm, cs)
+    stock_ready = bool(obs_ns > 0 and (getattr(self, 'vehicle_navi_tbt_active', False) or
+                                       getattr(self, 'vehicle_navi_guidance', None) is not None))
     if self.accepts_navigation(NAVI_SOURCE_NAVDY):
       state = self.navdy_navigation.model_read()
       self.navdy_model_navigation = state
@@ -2873,21 +2977,49 @@ class CarrotServ:
         self.model_routes.offer('navdy', [{'latitude': lat, 'longitude': lon} for lat, lon in state.points] if state else (),
                                 session=state.session if state else '', observed=int(state.observed * 1e9) if state else 0)
       self.navdy_model_route_key = route_key
-      return self.model_routes.publish('navdy', pm)
-    self.navdy_model_route_key = None
-    navi = self.carrot_navi_control if self.carrot_navi_active else None
-    if navi is not None:
-      source = 'navdy' if self.accepts_navigation(NAVI_SOURCE_NAVDY) else 'network-v2'
-      points = navi.route.polyline if navi.route.present and not navi.off_route else ()
-      self.model_routes.offer(source, [{'latitude': lat, 'longitude': lon} for lat, lon in points],
-                              session=navi.session_id, observed=navi.route.received_mono_time_ns)
-    elif self.accepts_navigation(NAVI_SOURCE_NAVDY):
-      source = 'navdy'
-      self.model_routes.offer(source, ())
+      if state is not None or self.external_navigation_active or not stock_ready:
+        if getattr(self, 'stock_noo_published_id', 0):
+          self.model_routes.next_publish = 0.
+        self.stock_noo_route_id = self.stock_noo_published_id = 0
+        return self.model_routes.publish('navdy', pm)
+      self.model_routes.choose('navdy')
     else:
-      # None without the phone itself: a route does not outlive it, and Waze or KISA data does not stand in for it.
-      source = 'network-v1' if self.active_count > 0 else ''
-    return self.model_routes.publish(source, pm)
+      self.navdy_model_route_key = None
+      navi = self.carrot_navi_control if self.carrot_navi_active else None
+      if navi is not None:
+        source = 'navdy' if self.accepts_navigation(NAVI_SOURCE_NAVDY) else 'network-v2'
+        points = navi.route.polyline if navi.route.present and not navi.off_route else ()
+        self.model_routes.offer(source, [{'latitude': lat, 'longitude': lon} for lat, lon in points],
+                                session=navi.session_id, observed=navi.route.received_mono_time_ns)
+      elif self.accepts_navigation(NAVI_SOURCE_NAVDY):
+        source = 'navdy'
+        self.model_routes.offer(source, ())
+      else:
+        # None without the phone itself: a route does not outlive it, and Waze or KISA data does not stand in for it.
+        source = 'network-v1' if self.active_count > 0 else ''
+      if source != '' or not stock_ready:
+        if getattr(self, 'stock_noo_published_id', 0):
+          self.model_routes.next_publish = 0.
+        self.stock_noo_route_id = self.stock_noo_published_id = 0
+        return self.model_routes.publish(source, pm)
+      self.model_routes.choose('')
+      if self.model_routes.holds(EXTERNAL_SOURCES):
+        if getattr(self, 'stock_noo_published_id', 0):
+          self.model_routes.next_publish = 0.
+        self.stock_noo_route_id = self.stock_noo_published_id = 0
+        return self.model_routes.publish(source, pm)
+    if not getattr(self, 'stock_noo_route_id', 0):
+      self.stock_noo_route_id = max(1, time.monotonic_ns())
+    now = time.monotonic()
+    if self.stock_noo_route_id != getattr(self, 'stock_noo_published_id', 0) or now >= getattr(self, 'stock_noo_next_publish', 0.0):
+      msg = messaging.new_message('navRoute', valid=True)
+      msg.navRoute.carrotRouteId = self.stock_noo_route_id
+      msg.navRoute.navigationSource = VEHICLE_NAVI_SOURCE
+      msg.navRoute.coordinates = []
+      pm.send('navRoute', msg)
+      self.stock_noo_published_id = self.stock_noo_route_id
+      self.stock_noo_next_publish = now + 2.
+    return SelectedRoute(VEHICLE_NAVI_SOURCE, self.stock_noo_route_id, obs_ns)
 
   def set_time(self, epoch_time, timezone):
     import datetime

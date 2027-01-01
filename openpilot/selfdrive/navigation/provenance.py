@@ -10,7 +10,9 @@ from openpilot.selfdrive.navigation.helpers import finite_number, navigation_inp
 ROUTE_MAX_AGE = 3.
 TBT_MAX_AGE = 2.
 SAME_TURN = 15.  # m between what the phone says about one turn at two times
-SOURCES = frozenset(('network-v1', 'network-v2', 'navdy'))
+EXTERNAL_SOURCES = frozenset(('network-v1', 'network-v2', 'navdy'))
+VEHICLE_NAVI_SOURCE = 'vehicle-navi'
+SOURCES = EXTERNAL_SOURCES | frozenset((VEHICLE_NAVI_SOURCE,))
 NAVDY_ROUTE_MAX_POINTS = 8192
 ROUTE_WAIT_NS = 60 * 10**9  # a route the phone sends ahead of its guidance is kept this long
 PHONE_GONE_NS = 4 * 10**9   # a network-v1 phone has no connection: silent this long it is gone (carrot_serv's active_count)
@@ -18,6 +20,17 @@ PHONE_GONE_NS = 4 * 10**9   # a network-v1 phone has no connection: silent this 
 
 def route_point_limit(source):
   return NAVDY_ROUTE_MAX_POINTS if source == 'navdy' else 4096
+
+
+def route_valid(route):
+  route_id = getattr(route, 'carrotRouteId', 0)
+  if isinstance(route_id, bool) or not isinstance(route_id, int) or route_id <= 0:
+    return False
+  source = getattr(route, 'navigationSource', '')
+  coords = getattr(route, 'coordinates', ())
+  if source == VEHICLE_NAVI_SOURCE:
+    return len(coords) == 0
+  return source in EXTERNAL_SOURCES and 2 <= len(coords) <= route_point_limit(source)
 
 
 def fresh(stamp, now, limit):
@@ -32,8 +45,7 @@ def same_points(one, other):
 def context_ready(sm, now):
   route, instruction = sm['navRoute'], sm['navInstructionCarrot']
   return bool(sm.valid['navRoute'] and sm.valid['navInstructionCarrot']
-              and route.carrotRouteId > 0 and 2 <= len(route.coordinates) <= route_point_limit(route.navigationSource)
-              and route.navigationSource in SOURCES
+              and route_valid(route)
               and instruction.carrotRouteId == route.carrotRouteId
               and instruction.navigationSource == route.navigationSource
               and fresh(sm.recv_time['navRoute'], now, ROUTE_MAX_AGE)
@@ -87,9 +99,8 @@ def passed_instruction(sm, now):
     navigation_input(passed.allManeuvers, 0.)
   except (TypeError, ValueError):  # of another version
     return None
-  return passed if (sm.valid['navRoute'] and route.carrotRouteId > 0 and passed.route == route.carrotRouteId
-                    and passed.source == route.navigationSource and passed.source in SOURCES
-                    and 2 <= len(route.coordinates) <= route_point_limit(route.navigationSource)
+  return passed if (sm.valid['navRoute'] and route_valid(route) and passed.route == route.carrotRouteId
+                    and passed.source == route.navigationSource
                     and fresh(sm.recv_time['navRoute'], now, ROUTE_MAX_AGE)
                     and fresh(sm.recv_time['navInstructionCarrot'], now, TBT_MAX_AGE)
                     and fresh(observed, now, TBT_MAX_AGE)) else None
@@ -139,7 +150,7 @@ class RoutePublication:
     self.next_publish = 0.
 
   def offer(self, source, points, *, session='', observed=0, dense=()):
-    if source not in SOURCES:
+    if source not in EXTERNAL_SOURCES:
       return
     points = [(point['latitude'], point['longitude']) if isinstance(point, dict) else (point.latitude, point.longitude)
               for point in points] if len(points) <= route_point_limit(source) else []

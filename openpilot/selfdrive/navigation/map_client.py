@@ -4,7 +4,7 @@ import time
 import numpy as np
 
 from openpilot.selfdrive.navigation.helpers import guidance_speed, navigation_input
-from openpilot.selfdrive.navigation.provenance import TBT_MAX_AGE, context_ready, fresh, passed_instruction, route_point_limit
+from openpilot.selfdrive.navigation.provenance import TBT_MAX_AGE, context_ready, fresh, passed_instruction, route_valid
 from openpilot.selfdrive.navigation.preview import diagnostic_provenance
 
 MAP_SHAPE = (1, 1, 256, 256)
@@ -146,8 +146,7 @@ class MapInput:
       route = sm['navRoute']
       route_id = getattr(route, 'carrotRouteId', 0)
       self._status(True, 'route_unavailable')
-      if (not sm.valid['navRoute'] or not route_id
-          or not 2 <= len(route.coordinates) <= route_point_limit(route.navigationSource)
+      if (not sm.valid['navRoute'] or not route_valid(route)
           or not fresh(sm.recv_time['navRoute'], now, ROUTE_MAX_AGE)):
         self.image = None
         self.selected_route_id = 0

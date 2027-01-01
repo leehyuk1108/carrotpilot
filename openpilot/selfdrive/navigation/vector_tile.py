@@ -14,6 +14,7 @@ class Road:
   detail: str = ''
   tunnel: bool = False
   bridge: bool = False
+  oneway: bool = False
 
 
 def fields(data: bytes):
@@ -53,10 +54,14 @@ def unzigzag(value: int) -> int:
 
 
 def decode_value(data: bytes):
-  """A string or boolean layer value. Other types are unused by the roads layer and decode to None."""
+  """A string, integer or boolean layer value. Other types are unused by the roads layer and decode to None."""
   for number, wire, value in fields(data):
     if number == 1 and wire == 2:
       return value.decode('utf-8')
+    if number in (4, 5) and wire == 0:
+      return int(value)
+    if number == 6 and wire == 0:
+      return unzigzag(value)
     if number == 7 and wire == 0:
       return bool(value)
   return None
@@ -131,8 +136,11 @@ def decode_roads(data: bytes) -> list[Road]:
         properties[keys[tags[i]]] = values[tags[i + 1]]
       kind = properties.get('kind', '')
       if kind in ('highway', 'major_road', 'minor_road', 'other'):
+        oneway = (properties.get('is_oneway') is True or
+                  properties.get('oneway') in ('true', 'yes', True, 1) or
+                  properties.get('pmap:oneway') in ('true', 'yes', True, 1))
         roads.extend(Road(points, kind, extent, properties.get('kind_detail', ''), properties.get('is_tunnel') is True,
-                          properties.get('is_bridge') is True) for points in decode_lines(geometry))
+                          properties.get('is_bridge') is True, oneway) for points in decode_lines(geometry))
   if 'road' in names and 'roads' not in names:  # Mapbox's layers: the tile is there, its roads cannot be read
     raise ValueError("Tiles of an unsupported kind")
   return roads
