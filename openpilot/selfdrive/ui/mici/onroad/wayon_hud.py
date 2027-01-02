@@ -6,7 +6,7 @@ import pyray as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.can_vnavi import CanVnavi
 from openpilot.selfdrive.ui.mici.onroad.blind_spot_indicators import BlindSpotIndicators
-from openpilot.selfdrive.ui.mici.onroad.can_vnavi_badge import draw_guidance
+from openpilot.selfdrive.ui.mici.onroad.can_vnavi_badge import LaneInfoHud, draw_guidance, draw_lane_info
 from openpilot.selfdrive.ui.mici.onroad.deceleration_badge import DecelerationBadge, NooBadge, selected_deceleration
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.ui_state import UIStatus, ui_state
@@ -22,6 +22,7 @@ class WayonHud:
     self._noo_badge = NooBadge()
     self._blind_spots = BlindSpotIndicators()
     self._vnavi = CanVnavi()
+    self._lane_info = LaneInfoHud()
     self._wheel = gui_app.texture("icons_mici/wheel.png", 50, 50)
     self._critical_wheel = gui_app.texture("icons_mici/wheel_critical.png", 50, 50)
     self._exclamation = gui_app.texture("icons_mici/exclamation_point.png", 9, 44)
@@ -35,17 +36,25 @@ class WayonHud:
     self._noo_badge.reset()
     self._blind_spots.reset()
     self._vnavi.reset()
+    self._lane_info.reset()
     self._guidance_visible = False
+    self._lane_info_visible = False
     self._speed_alpha.x = self._wheel_alpha.x = self._wheel_y.x = 0
     self._torque_bar._torque_filter.x = self._torque_bar._torque_line_alpha_filter.x = 0
     self._torque_bar.lateral_active = False
     self._started_frame = ui_state.started_frame
 
-  def drawing_top_icons(self) -> bool:
+  def drawing_set_speed(self) -> bool:
     return self._speed_alpha.x > 1e-2
+
+  def drawing_top_icons(self) -> bool:
+    return self.drawing_set_speed() or self._guidance_visible
 
   def drawing_guidance(self) -> bool:
     return self._guidance_visible
+
+  def drawing_top_center(self) -> bool:
+    return self._lane_info_visible
 
   def draw(self, rect: rl.Rectangle, hud):
     if self._started_frame != ui_state.started_frame:
@@ -76,15 +85,16 @@ class WayonHud:
       self._speed_alpha.update(show_speed)
     else:
       self._speed_alpha.x = 0
-    if self.drawing_top_icons():
+    if self.drawing_set_speed():
       self._draw_set_speed(rect, hud)
 
     car_state = sm["carState"]
     badges_clear = bottom_clear and clear
     self._guidance_visible = False
+    self._lane_info_visible = False
     if fresh and getattr(ui_state, 'vnavi_route_drive', False):
       guide = self._vnavi.update(sm, ui_state.started_frame, time.monotonic())
-      if guide and badges_clear:
+      if guide and badges_clear and not self.drawing_set_speed():
         compact = any(getattr(ui_state, key, False) for key in (
           'jetlink_badge', 'usbgpu_delivery_badge', 'usbgpu_recovery_badge', 'usbgpu_present',
           'usbgpu_active', 'usbgpu_loading', 'usbgpu_startup_failed'))
@@ -92,6 +102,13 @@ class WayonHud:
         self._guidance_visible = True
     else:
       self._vnavi.reset()
+    if fresh:
+      lane_label = self._lane_info.update(sm, ui_state.started_frame)
+      if lane_label and badges_clear:
+        draw_lane_info(rect, hud._font_semi_bold, lane_label)
+        self._lane_info_visible = True
+    else:
+      self._lane_info.reset()
     now = rl.get_time()
     deceleration = selected_deceleration(sm, ui_state.started_frame) if badges_clear else None
     self._deceleration_badge.draw(rect, hud._font_semi_bold, deceleration, now)

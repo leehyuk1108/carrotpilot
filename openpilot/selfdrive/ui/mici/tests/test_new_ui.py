@@ -98,19 +98,20 @@ def test_can_card_only_current_maneuver_and_no_overlap(scene, turn, label):
     s.ui.jetlink_badge = ('JetLink', 'active') if compact else None
     s.renderer.draw(s.rect, s.hud)
     assert texts(s) == ['497', 'm', label]
+    assert s.renderer.drawing_top_icons()
     boxes = [c[1] for c in s.calls if c[0] == 'draw_rectangle_rounded']
     box = boxes[-1]
-    assert box.width == 228 and box.height == 74
-    assert 140 <= box.x <= 165 and box.x + box.width <= 396 and box.y == 8 and box.y + box.height < 100
-    a, b, c = next(call[1:4] for call in s.calls if call[0] == 'draw_triangle')
+    assert box.width == 188 and box.height == 64
+    assert box.x == 10 and box.x + box.width <= 200 and box.y == 10 and box.y + box.height < 100
+    a, b, c, tri_color = next(call[1:5] for call in s.calls if call[0] == 'draw_triangle')
     assert (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y) < 0
-  # 150m 이내 근접 회전 시 고대비 앰버 골드 강조 색상으로 전환되는지 검증
-  s.cs.vehicleNaviTurnDistance = 120.
+    assert tuple(tri_color) == (42, 244, 204, 255)
+  # 크루즈 설정속도 변경 팝업(MAX, 2.5초)이 좌측 상단에 뜰 때는 경로안내가 겹치지 않고 양보하는지 검증
+  s.hud._set_speed_changed_time = s.now[0]
   s.calls.clear()
   s.renderer.draw(s.rect, s.hud)
-  tri_color = next(call[4] for call in s.calls if call[0] == 'draw_triangle')
-  assert tuple(tri_color) == (255, 196, 46, 255)
-  s.cs.vehicleNaviTurnDistance = 497.
+  assert texts(s) == ['100', 'MAX']
+  s.hud._set_speed_changed_time = -10
   for obj, key, val in ((s.ui, 'vnavi_route_drive', False), (s.hud, '_status_timer_visible', True),
                         (s.hud, '_show_wheel_critical', True), (s.hud, '_can_draw_top_icons', False),
                         (s.sm['carrotMan'], 'externalNavigationActive', True)):
@@ -120,6 +121,33 @@ def test_can_card_only_current_maneuver_and_no_overlap(scene, turn, label):
     s.renderer.draw(s.rect, s.hud)
     assert label not in texts(s)
     setattr(obj, key, old)
+
+
+def test_top_center_lane_info_formats_korean_lane_ratio_without_overlapping_guidance(scene):
+  s = scene
+  s.now[0] += 3
+  s.rect = s.module.rl.Rectangle(0, 0, 536, 240)
+  s.ui.vnavi_route_drive = True
+  vars(s.sm['carrotMan']).update(remote='', externalNavigationActive=False, externalNavigationSource='network')
+  vars(s.cs).update(canValid=True, canTimeout=False, vehicleNaviCurveRouteActive=True, vehicleNaviCurveRouteState=1,
+                    gearShifter='drive', vehicleNaviTurnDistanceUnconfirmed=False, vehicleNaviTurnSource=1,
+                    vehicleNaviTurnInfo=1, vehicleNaviTurnDistance=441., vehicleNaviTurnNextDistance=300.,
+                    vehicleNaviMappedLaneCount=5, vehicleNaviLaneCount=5, leftLaneLine=10, rightLaneLine=10, vEgo=15.)
+  s.sm['modelV2'] = NS(
+    meta=NS(navInputCommand=0, navInputDistance=10., laneChangeState='off', leverTurn=False, desireState=[0.] * 8),
+    roadEdges=[NS(y=[-5.4] * 16), NS(y=[12.6] * 16)],
+    laneLines=[NS(y=[-5.2] * 16), NS(y=[-1.8] * 16), NS(y=[1.8] * 16), NS(y=[5.4] * 16)],
+    laneLineProbs=[0.9, 0.9, 0.9, 0.9],
+  )
+  s.calls.clear()
+  s.renderer.draw(s.rect, s.hud)
+  assert texts(s) == ['441', 'm', '좌회전', '2차로/5차로']
+  assert s.renderer.drawing_top_center()
+  guide_box, lane_box = [c[1] for c in s.calls if c[0] == 'draw_rectangle_rounded']
+  # 좌측 상단 경로안내와 상단 정중앙 차로 배지가 겹치지 않고 우측 JETSON 영역(x>=400)과도 분리된다.
+  assert guide_box.x == 10 and guide_box.x + guide_box.width < lane_box.x
+  assert abs((lane_box.x + lane_box.width * .5) - s.rect.width * .5) <= 1
+  assert lane_box.x + lane_box.width < 360 and lane_box.y == 10
 
 
 def test_max_is_temporary_and_uses_real_selected_speed(scene):

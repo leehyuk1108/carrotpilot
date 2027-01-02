@@ -2030,6 +2030,32 @@ def test_gv80_reset_on_turn_keeps_chained_pair_and_drops_far():
   assert ret2.speedBumpDistance == pytest.approx(36.0)
 
 
+def test_gv80_reset_preserves_queued_turns_on_active_route_and_clears_offroute_turn():
+  state = _car_state()
+  state.gv80_navi = True
+  state.vehicleNaviRouteState = 1
+  state.vehicleNaviSegment4b5Active = True
+  state._gv80_add_tbt_turn(2, 22.0, 92.0)
+  state._gv80_add_tbt_turn(2, 95.0, 88.0)
+  state._gv80_add_tbt_turn(1, 480.0, -90.0)
+
+  # 1) 활성 경로 직진 중 간선도로(FRC 3) 진입 리셋 -> 대기 중인 회전 큐 전체 보존
+  state.vehicleNaviGv80SteerHistory.extend([1.0, 4.5, 2.0])
+  state._gv80_prune_turns_on_reset(3)
+  assert [ev["target"] for ev in state.vehicleNaviTbtTurnEvents] == [22.0, 95.0, 480.0]
+
+  # 2) 예정된 첫 번째 우회전(22m <= 60m) 완료 리셋 -> 방금 돈 22m만 제거되고 95m·480m 후속 회전은 유지
+  state.vehicleNaviGv80SteerHistory.extend([15.0, 185.0, 90.0])
+  state.vehicleNaviGv80YawDeltaHistory.extend([30.0, 45.0])
+  state._gv80_prune_turns_on_reset(3)
+  assert [ev["target"] for ev in state.vehicleNaviTbtTurnEvents] == [95.0, 480.0]
+
+  # 3) 예정된 근접 회전이 없는데(다음 회전 480m > 60m) 임의 이탈 회전을 수행하면 기존 큐 즉시 초기화
+  state.vehicleNaviTbtTurnEvents = [ev for ev in state.vehicleNaviTbtTurnEvents if ev["target"] > 200.0]
+  state._gv80_prune_turns_on_reset(5)
+  assert state.vehicleNaviTbtTurnEvents == []
+
+
 @pytest.mark.parametrize("mode,bit35_on,expected_dist", [
   (1, False, 200.0),
   (2, False, 0.0),

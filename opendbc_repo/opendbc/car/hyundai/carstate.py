@@ -2031,6 +2031,25 @@ class CarState(CarStateBase):
       self.vehicleNaviGv80ForkEvents = [ev for ev in self.vehicleNaviGv80ForkEvents if not ev.get("city_onramp")]
     if not turned and not major_road_entry:
       return
+    route_active = bool(getattr(self, "vehicleNaviSegment4b5Active", False)) and self.vehicleNaviRouteState == 1
+    if route_active:
+      # 0x4B5 ADASIS 스텁은 2km 호라이즌 진입 시 1회만 송출되므로, 활성 경로에서 직진 간선도로 진입만으로
+      # 전체 턴 큐를 지우면 중간 안내 1~3개를 건너뛰게 된다. 예정된 근접 회전(<=60m)을 수행한 경우에도
+      # 방금 통과한 회전만 정리하고 뒤이어 대기 중인 후속 회전(>60m)은 보존한다.
+      if not turned:
+        return
+      had_planned_turn = any(
+        not ev.get("invalid") and ev["target"] - self.totalDistance <= 60.0
+        for ev in self.vehicleNaviTbtTurnEvents
+      )
+      if had_planned_turn:
+        self.vehicleNaviTbtTurnEvents = [
+          ev for ev in self.vehicleNaviTbtTurnEvents if ev["target"] - self.totalDistance > 60.0
+        ]
+        if (self.vehicleNaviGv80TollgateTarget is not None and
+            self.vehicleNaviGv80TollgateTarget - self.totalDistance <= 60.0):
+          self.vehicleNaviGv80TollgateTarget = None
+        return
     self.vehicleNaviTbtTurnEvents.clear()
     self.vehicleNaviGv80TollgateTarget = None
 
