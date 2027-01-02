@@ -35,6 +35,7 @@ class WayonHud:
     self._noo_badge.reset()
     self._blind_spots.reset()
     self._vnavi.reset()
+    self._guidance_visible = False
     self._speed_alpha.x = self._wheel_alpha.x = self._wheel_y.x = 0
     self._torque_bar._torque_filter.x = self._torque_bar._torque_line_alpha_filter.x = 0
     self._torque_bar.lateral_active = False
@@ -42,6 +43,9 @@ class WayonHud:
 
   def drawing_top_icons(self) -> bool:
     return self._speed_alpha.x > 1e-2
+
+  def drawing_guidance(self) -> bool:
+    return self._guidance_visible
 
   def draw(self, rect: rl.Rectangle, hud):
     if self._started_frame != ui_state.started_frame:
@@ -77,6 +81,7 @@ class WayonHud:
 
     car_state = sm["carState"]
     badges_clear = bottom_clear and clear
+    self._guidance_visible = False
     if fresh and getattr(ui_state, 'vnavi_route_drive', False):
       guide = self._vnavi.update(sm, ui_state.started_frame, time.monotonic())
       if guide and badges_clear:
@@ -84,6 +89,7 @@ class WayonHud:
           'jetlink_badge', 'usbgpu_delivery_badge', 'usbgpu_recovery_badge', 'usbgpu_present',
           'usbgpu_active', 'usbgpu_loading', 'usbgpu_startup_failed'))
         draw_guidance(rect, hud._font_semi_bold, guide, compact)
+        self._guidance_visible = True
     else:
       self._vnavi.reset()
     now = rl.get_time()

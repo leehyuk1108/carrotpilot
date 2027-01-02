@@ -98,10 +98,19 @@ def test_can_card_only_current_maneuver_and_no_overlap(scene, turn, label):
     s.ui.jetlink_badge = ('JetLink', 'active') if compact else None
     s.renderer.draw(s.rect, s.hud)
     assert texts(s) == ['497', 'm', label]
-    box = next(c[1] for c in s.calls if c[0] == 'draw_rectangle_rounded')
-    assert box.x >= 340 and box.y >= (54 if compact else 10) and box.y + box.height < 100
+    boxes = [c[1] for c in s.calls if c[0] == 'draw_rectangle_rounded']
+    box = boxes[-1]
+    assert box.width == 228 and box.height == 74
+    assert 140 <= box.x <= 165 and box.x + box.width <= 396 and box.y == 8 and box.y + box.height < 100
     a, b, c = next(call[1:4] for call in s.calls if call[0] == 'draw_triangle')
     assert (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y) < 0
+  # 150m 이내 근접 회전 시 고대비 앰버 골드 강조 색상으로 전환되는지 검증
+  s.cs.vehicleNaviTurnDistance = 120.
+  s.calls.clear()
+  s.renderer.draw(s.rect, s.hud)
+  tri_color = next(call[4] for call in s.calls if call[0] == 'draw_triangle')
+  assert tuple(tri_color) == (255, 196, 46, 255)
+  s.cs.vehicleNaviTurnDistance = 497.
   for obj, key, val in ((s.ui, 'vnavi_route_drive', False), (s.hud, '_status_timer_visible', True),
                         (s.hud, '_show_wheel_critical', True), (s.hud, '_can_draw_top_icons', False),
                         (s.sm['carrotMan'], 'externalNavigationActive', True)):

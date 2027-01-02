@@ -338,7 +338,8 @@ class HudRenderer(Widget):
     if new_ui:
       self._wayon_hud.draw(rect, self)
       if self._can_draw_top_icons or self._status_timer_visible:
-        self._draw_traffic_light_info(int(rect.x + 212), int(rect.y + 40))
+        tl_y = 104 if getattr(self._wayon_hud, "drawing_guidance", lambda: False)() else 40
+        self._draw_traffic_light_info(int(rect.x + 212), int(rect.y + tl_y))
       if self._can_draw_top_icons and not self._status_timer_visible:
         self._draw_egpu_badge(rect)
       return
