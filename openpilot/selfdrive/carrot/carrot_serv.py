@@ -807,9 +807,29 @@ class CarrotServ:
     if (not self.vNaviJunctionAssist or self.external_navigation_active or CS is None or
         not getattr(CS, "canValid", False) or self.autoTurnControl not in (2, 3)):
       return 250.0
+    # vehicleNaviJunctions는 경로 진출 여부와 무관하게 전방 도로상의 모든 IC/JC·휴게소 감속차로 지형을 보고하므로,
+    # 순정 내비 경로 안내가 활성 상태이고 해당 분기 방향·위치(±200m)와 일치하는 실제 진출 안내가 있을 때만 감속한다.
+    if (not bool(getattr(CS, "vehicleNaviCurveRouteActive", False)) or
+        int(getattr(CS, "vehicleNaviCurveRouteState", 0)) != 1):
+      return 250.0
     jtype = int(getattr(CS, "vehicleNaviJunctionType", 0))
     jdist = float(getattr(CS, "vehicleNaviJunctionDistance", 0.0))
+    jside = int(getattr(CS, "vehicleNaviJunctionSide", 0))
     if jtype != 1 or not (0.0 <= jdist <= 350.0):
+      return 250.0
+    turn_info = int(getattr(self, "xTurnInfo", -1))
+    turn_dist = float(getattr(self, "xDistToTurn", -1.0))
+    atc_type = str(getattr(self, "atcType", ""))
+    want_left = turn_info == 3 or atc_type in ("fork left", "fork left prepare", "atc left", "atc left prepare")
+    want_right = turn_info in (2, 4) or atc_type in ("fork right", "fork right prepare", "atc right", "atc right prepare")
+    want_any_fork = turn_info == 11
+    side_matches = (
+      (want_left and jside in (0, 1)) or
+      (want_right and jside in (0, 2)) or
+      (want_any_fork and jside in (0, 1, 2))
+    )
+    dist_matches = 0.0 <= turn_dist <= 550.0 and abs(turn_dist - jdist) <= 200.0
+    if not (side_matches and dist_matches):
       return 250.0
     # 고속도로/전용도로 진출 분기·감속차로(diverge taper) 안전 감속 보조
     ceiling = max(float(self.autoCurveSpeedLowerLimit), 65.0)

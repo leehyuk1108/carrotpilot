@@ -291,6 +291,8 @@ class DesireHelper:
     # 중앙선 역주행 방지 복귀 가드 및 하이브리드 진입 차로 추정기
     self.centerlineReturnGuard = False
     self.centerline_wrong_way_timer = 0.0
+    self.centerline_left_yellow_hold = 0.0
+    self.centerline_crossed_left = False
     self.centerline_return_active = False
     self.centerline_guard_cooldown = 0.0
     self.lane_estimator = HybridLaneEstimator()
@@ -1438,19 +1440,60 @@ class DesireHelper:
   def _update_centerline_return_guard(self, carstate, lateral_active, below_lane_change_speed, trailer_maneuver_blocked,
                                       carrotMan, driver_enabled, stalk_press, remote):
     self.centerline_guard_cooldown = max(0.0, self.centerline_guard_cooldown - DT_MDL)
+    self.centerline_left_yellow_hold = max(0.0, self.centerline_left_yellow_hold - DT_MDL)
+
+    left_raw = int(getattr(carstate, "leftLaneLine", 0) or 0)
+    right_raw = int(getattr(carstate, "rightLaneLine", 0) or 0)
+    left_yellow = (left_raw // 10) == 2
+    right_yellow = (right_raw // 10) == 2
+
+    # 고속도로·자동차전용도로 및 3차로 이상 다차로, 또는 좌측에 백색 점선/청색 전용차로선이 있는 도로는
+    # 우측 황색선이 중앙선이 아니라 갓길·주정차금지선·우측 전용차로선이므로 역주행 복귀 가드를 무장하지 않는다.
+    highway_or_multilane = (
+      bool(getattr(carstate, "naviMotorway", False)) or
+      bool(getattr(carstate, "vehicleNaviCurveRoadAllowed", False)) or
+      int(getattr(carstate, "vehicleNaviLaneCount", 0) or 0) >= 3 or
+      int(getattr(carstate, "vehicleNaviMappedLaneCount", 0) or 0) >= 3 or
+      int(getattr(self.lane_position, "lane_count", 0) or 0) >= 3 or
+      left_raw in (10, 15, 30, 31, 35)
+    )
+    if highway_or_multilane:
+      self.centerline_left_yellow_hold = 0.0
+      self.centerline_crossed_left = False
+    elif left_yellow and not right_yellow and lateral_active and not below_lane_change_speed:
+      # 좌측 황색 중앙선이 실제로 차선 경계 근처(또는 좌측 차선변경 중)에서 관측된 직후 4초 이내에
+      # 우측 황색선으로 반전될 때만 실제 중앙선 좌측 침범(centerline_crossed_left)으로 인정한다.
+      left_close = True
+      lane_lines = getattr(self, "_last_model_lane_lines", None)
+      if lane_lines is not None and len(lane_lines) >= 2 and getattr(lane_lines[1], "y", None):
+        try:
+          y_left = float(lane_lines[1].y[0])
+          changing_left = (
+            self.lane_change_direction == LaneChangeDirection.left and
+            self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+          )
+          left_close = changing_left or (-1.35 <= y_left <= 0.35)
+        except (IndexError, TypeError, ValueError):
+          left_close = True
+      if left_close:
+        self.centerline_left_yellow_hold = 4.0
+    elif right_yellow and not left_yellow:
+      if self.centerline_left_yellow_hold > 0.0:
+        self.centerline_crossed_left = True
+    else:
+      if self.centerline_left_yellow_hold <= 0.0:
+        self.centerline_crossed_left = False
 
     same_side_cl_echo = (self.centerline_return_active and stalk_press == BLINKER_NONE and
                          int(bool(carstate.leftBlinker)) == 0 and int(bool(carstate.rightBlinker)) == 1)
-    if not self.auto_lane_allowed or not self.centerlineReturnGuard or (driver_enabled and not same_side_cl_echo) or \
+    if not self.auto_lane_allowed or not self.centerlineReturnGuard or highway_or_multilane or \
+       (driver_enabled and not same_side_cl_echo) or \
        stalk_press != BLINKER_NONE or not lateral_active or trailer_maneuver_blocked or below_lane_change_speed or \
        remote or self.turn_desire_state or \
        getattr(carrotMan, "atcType", "") not in ("", "none", "none prepare", "straight", "straight prepare"):
       self.centerline_wrong_way_timer = 0.0
       self.centerline_return_active = False
       return
-
-    left_yellow = (int(getattr(carstate, "leftLaneLine", 0)) // 10) == 2
-    right_yellow = (int(getattr(carstate, "rightLaneLine", 0)) // 10) == 2
 
     if self.lane_change_state != LaneChangeState.off:
       if not right_yellow and self.lane_change_state == LaneChangeState.preLaneChange:
@@ -1461,14 +1504,15 @@ class DesireHelper:
       return
 
     self.centerline_return_active = False
-    if right_yellow and not left_yellow:
+    if right_yellow and not left_yellow and self.centerline_crossed_left:
       self.centerline_wrong_way_timer += DT_MDL
     else:
       self.centerline_wrong_way_timer = 0.0
 
+    # 갓길(edge_available 단독)로 진입하지 않도록 실제 우측 주행 차로(lane_available)가 확인될 때만 복귀한다.
     right_clear = (not self.right.side_object_detected) and (self.right.bsd_hold_counter == 0) and \
                   (not carstate.rightBlindspot) and (getattr(self.right, "lane_width", 0.0) >= 2.2) and \
-                  (self.right.lane_available or self.right.edge_available)
+                  bool(self.right.lane_available)
     if self.centerline_wrong_way_timer >= 1.5 and self.centerline_guard_cooldown <= 0.0 and \
        self.carrot_lane_change_count == 0 and right_clear:
       eff_delay = self.laneChangeDelay
@@ -1477,6 +1521,8 @@ class DesireHelper:
       self.carrot_lane_change_count = max(int(0.5 / DT_MDL), int((eff_delay + 0.5) / DT_MDL))
       self.carrot_blinker_state = BLINKER_RIGHT
       self.centerline_wrong_way_timer = 0.0
+      self.centerline_left_yellow_hold = 0.0
+      self.centerline_crossed_left = False
       self.centerline_return_active = True
       self.centerline_guard_cooldown = 10.0
       ignore_bsd = self.laneChangeBsd < 0
@@ -1756,6 +1802,7 @@ class DesireHelper:
       carrotMan, radarState, driver_enabled, stalk_press, remote,
       driver_st=driver_st, modeldata=modeldata, route_blocks_overtake=route_blocks_overtake,
     )
+    self._last_model_lane_lines = getattr(modeldata, "laneLines", None)
     self._update_centerline_return_guard(
       carstate, lateral_active, below_lane_change_speed, trailer_maneuver_blocked,
       carrotMan, driver_enabled, stalk_press, remote,
@@ -2051,7 +2098,7 @@ class DesireHelper:
               if self.centerline_return_active and not driver_enabled:
                 cl_still_clear = (not self.right.side_object_detected) and (self.right.bsd_hold_counter == 0) and \
                                  (not carstate.rightBlindspot) and (getattr(self.right, "lane_width", 0.0) >= 2.2) and \
-                                 (self.right.lane_available or self.right.edge_available)
+                                 bool(self.right.lane_available)
                 if not cl_still_clear:
                   start_gate = False
                   self.centerline_return_active = False

@@ -4,7 +4,7 @@ from openpilot.selfdrive.ui.can_vnavi import Guidance
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 import pyray as rl
 
-_LABELS = {1: '좌회전', 2: '우회전', 3: '왼쪽 분기', 4: '오른쪽 분기', 7: '유턴'}
+_LABELS = {1: '좌회전', 2: '우회전', 3: '왼쪽 분기', 4: '오른쪽 분기', 6: '톨게이트', 7: '유턴'}
 _LANE_CHANGING_STATES = {'laneChangeStarting', 'laneChangeFinishing', 2, 3}
 
 
@@ -25,7 +25,15 @@ def _arrow(turn, x, y, scale, alpha: float = 1.0):
       b, c = c, b
     rl.draw_triangle(a, b, c, mint)
 
-  if turn == 7:
+  if turn == 6:
+    # 톨게이트(하이패스 게이트 기둥·캐노피 + 중앙 직진 통과 화살표)
+    rl.draw_line_ex(point(7, 50), point(7, 14), 6 * scale, mint)
+    rl.draw_line_ex(point(47, 50), point(47, 14), 6 * scale, mint)
+    rl.draw_line_ex(point(4, 14), point(16, 14), 6 * scale, mint)
+    rl.draw_line_ex(point(38, 14), point(50, 14), 6 * scale, mint)
+    rl.draw_line_ex(point(27, 51), point(27, 19), 11 * scale, mint)
+    head(point(13, 22), point(41, 22), point(27, 2))
+  elif turn == 7:
     rl.draw_line_ex(point(40, 51), point(40, 19), 10 * scale, mint)
     rl.draw_ring(point(27, 19), 8 * scale, 18 * scale, 180, 360, 18, mint)
     rl.draw_line_ex(point(14, 19), point(14, 34), 10 * scale, mint)

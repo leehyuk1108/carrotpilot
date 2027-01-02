@@ -1414,12 +1414,53 @@ def test_every_backend_but_an_internal_action_head_keeps_the_previous_action_t()
   smooth = "lat_smooth_seconds_dynamic = lat_smoothing_for_output(model_output, lat_smooth_seconds, internal_output)[0]"
   assert decided in body and smooth in body and body.index(decided) < body.index(smooth)
   assert "get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping, " + \
-         "1.0 if noo is None else noo.MIN_SPEED)" in body
+         "ACTION_MIN_SPEED if noo is None else noo.MIN_SPEED)" in body
   # only an internal ModelState with an action head reads internal_action_t
   ms = ast.unparse(next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ModelState"))
   assert "self.bare_action_t = not usbgpu and 'action' in self.output_slices" in ms
   assert "self.npy['action_t'][:] = inputs['internal_action_t'] if self.bare_action_t and 'internal_action_t' in inputs else inputs['action_t']" in ms
   assert ms.count("self.npy['action_t'][:]") == 1
+
+
+def test_low_speed_action_curvature_blends_with_plan_and_keeps_high_speed_exact():
+  import ast
+  import numpy as np
+  from types import SimpleNamespace as NS
+  from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, get_curvature_from_plan, smooth_value
+  from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
+
+  tree = ast.parse((Path(im.__file__).parent / "modeld.py").read_text())
+  fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "get_action_from_model")
+  scope = {
+    "np": np, "Plan": Plan, "ModelConstants": ModelConstants, "dict": dict,
+    "get_accel_from_plan": get_accel_from_plan, "get_curvature_from_plan": get_curvature_from_plan,
+    "smooth_value": smooth_value, "LONG_SMOOTH_SECONDS": 0.3, "MIN_LAT_CONTROL_SPEED": 0.3,
+    "ACTION_MIN_SPEED": 2.5, "ACTION_PLAN_BLEND_START_SPEED": 1.0,
+    "log": NS(ModelDataV2=NS(Action=lambda **kw: NS(**kw))),
+  }
+  exec(compile(ast.Module(body=[fn], type_ignores=[]), "<modeld>", "exec"), scope)
+  get_action = scope["get_action_from_model"]
+
+  plan = np.zeros((1, ModelConstants.IDX_N, ModelConstants.PLAN_WIDTH), dtype=np.float32)
+  # 직진 출발(plan=0) 중 action[0,0] = -0.020 m/s^2 영점 편차가 있어도 0.5~1.0 m/s에서는 곡률 0을 유지해야 한다.
+  out_biased = {"plan": plan, "action": np.array([[-0.020, 0.5, 0.0, 0.0]], dtype=np.float32)}
+  prev = NS(desiredCurvature=0.0, desiredAcceleration=0.0, desiredVelocity=0.0)
+  for v in (0.5, 1.0):
+    act = get_action(out_biased, prev, 0.34, 0.40, v, 0.0, 0.05)
+    assert act.desiredCurvature == pytest.approx(0.0, abs=1e-7)
+  # 1.75 m/s (블렌딩 50%): 0.5 * (-0.020 / 2.5^2) = -0.0016 (구형 -0.020 대비 12.5배 억제)
+  mid = get_action(out_biased, prev, 0.34, 0.40, 1.75, 0.0, 0.05)
+  assert mid.desiredCurvature == pytest.approx(0.5 * (-0.020 / 2.5 ** 2), abs=1e-7)
+  # 2.5 m/s 이상 주행 속도에서는 action 헤드 원문 수식(action / v^2)과 100% 일치해야 한다.
+  for v in (2.5, 10.0):
+    hi = get_action(out_biased, prev, 0.34, 0.40, v, 0.0, 0.05)
+    assert hi.desiredCurvature == pytest.approx(-0.020 / (v ** 2), abs=1e-7)
+  # 교차로/주차장 회전 출발 시에는 극저속에서도 plan 회전 곡률을 그대로 보존해야 한다.
+  turn_plan = plan.copy()
+  turn_plan[0, :, 11] = -0.012 * 1.0 * np.asarray(ModelConstants.T_IDXS, dtype=np.float32)
+  turn_plan[0, :, 14] = -0.012 * 1.0
+  turn_act = get_action({"plan": turn_plan, "action": np.array([[-0.020, 0.5, 0.0, 0.0]], dtype=np.float32)}, prev, 0.34, 0.40, 0.8, 0.0, 0.05)
+  assert turn_act.desiredCurvature == pytest.approx(-0.012, rel=1e-2)
 
 
 

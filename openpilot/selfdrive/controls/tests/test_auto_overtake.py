@@ -305,6 +305,48 @@ class TestAutoOvertakeAndIsolation(unittest.TestCase):
     h.update_external_indicators(manual_car, model, True, nav, carrot_fresh=True, indicator_valid=True, long_active=True)
     self.assertEqual(h.auto_turn_signal, log.LaneChangeDirection.none)
 
+  def test_centerline_return_guard_ignores_right_yellow_shoulder_but_returns_after_real_left_crossing(self):
+    h = self._new_helper(has_rear_bsm=True, external_blinker=True)
+    h.centerlineReturnGuard = True
+    h.autoOvertakeEnabled = False
+    nav = SimpleNamespace(atcType="none", xDistToTurn=0.0, carrotCmdIndex=0, carrotCmd="", carrotArg="")
+    radar = SimpleNamespace(leadOne=SimpleNamespace(status=False, dRel=0.0))
+    model = SimpleNamespace(orientationRate=SimpleNamespace(z=[0.0] * 33), laneLines=[], laneLineProbs=[])
+
+    # 1) 우측 황색 갓길선/버스전용차로선(ll=10 또는 0, rl=20) 주행 중에는 절대 우깜빡이 오작동이 발생하지 않아야 한다.
+    for ll_code in (10, 0):
+      shoulder_car = _make_car_state(68.0, 90.0)
+      shoulder_car.leftLaneLine = ll_code
+      shoulder_car.rightLaneLine = 20
+      h.right.lane_available = True
+      h.right.edge_available = True
+      h.right.lane_width = 3.2
+      for _ in range(45):
+        h.update(shoulder_car, model, True, 0.1, nav, radar)
+        h.update_external_indicators(shoulder_car, model, True, nav, carrot_fresh=True, indicator_valid=True, long_active=True)
+      self.assertFalse(h.centerline_return_active)
+      self.assertEqual(h.lane_change_state, log.LaneChangeState.off)
+      self.assertEqual(h.auto_turn_signal, log.LaneChangeDirection.none)
+
+    # 2) 왕복 2차로 일반도로에서 좌측 황색 중앙선(ll=20) 주행 중 중앙선을 넘어 역주행 차로(ll=0, rl=20)에 진입하고
+    #    우측에 실제 주행 차로(lane_available=True)가 있을 때만 1.5초 후 우측 복귀를 시작한다.
+    normal_car = _make_car_state(65.0, 80.0)
+    normal_car.leftLaneLine = 20
+    normal_car.rightLaneLine = 11
+    h.update(normal_car, model, True, 0.1, nav, radar)
+    self.assertGreater(h.centerline_left_yellow_hold, 0.0)
+
+    wrong_way_car = _make_car_state(65.0, 80.0)
+    wrong_way_car.leftLaneLine = 0
+    wrong_way_car.rightLaneLine = 20
+    h.right.lane_available = True
+    h.right.lane_width = 3.2
+    for _ in range(35):
+      h.update(wrong_way_car, model, True, 0.1, nav, radar)
+      h.update_external_indicators(wrong_way_car, model, True, nav, carrot_fresh=True, indicator_valid=True, long_active=True)
+    self.assertTrue(h.centerline_return_active)
+    self.assertEqual(h.auto_turn_signal, log.LaneChangeDirection.right)
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -53,6 +53,9 @@ SIMULATION = os.getenv('SIMULATION') == '1'
 LAT_SMOOTH_SECONDS = 0.0
 LONG_SMOOTH_SECONDS = 0.3
 MIN_LAT_CONTROL_SPEED = 0.3
+# action 헤드(횡가속도 m/s^2)의 저속 1/v^2 과증폭 방지용 분모 하한(9 km/h) 및 극저속 기하학적 경로(plan) 블렌딩 시작 속도(3.6 km/h)
+ACTION_MIN_SPEED = 2.5
+ACTION_PLAN_BLEND_START_SPEED = 1.0
 USBGPU_MODEL_LOAD_TIMEOUT = 120
 USBGPU_DISCOVERY_GRACE_SECONDS = 5.0
 USBGPU_DISCOVERY_POLL_INTERVAL = 0.1
@@ -117,28 +120,30 @@ def lat_smoothing_for_output(model_output: dict[str, np.ndarray], base_lat_smoot
 
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
                           lat_action_t: float, long_action_t: float, v_ego: float, lat_smooth_seconds: float, vEgoStopping: float,
-                          min_speed: float = 1.0) -> log.ModelDataV2.Action:
+                          min_speed: float = ACTION_MIN_SPEED) -> log.ModelDataV2.Action:
   plan = model_output['plan'][0]
   desired_accel, should_stop, _, desired_velocity_now = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
                                                    plan[:,Plan.ACCELERATION][:,0],
                                                    ModelConstants.T_IDXS,
                                                    action_t=long_action_t,
                                                    vEgoStopping=vEgoStopping)
+  plan_curvature = get_curvature_from_plan(plan[:,Plan.T_FROM_CURRENT_EULER][:,2],
+                                           plan[:,Plan.ORIENTATION_RATE][:,2],
+                                           ModelConstants.T_IDXS,
+                                           v_ego,
+                                           lat_action_t)
   if 'action' not in model_output:
-    #plan = model_output['plan'][0]
-    #desired_accel, should_stop = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
-    #                                                 plan[:,Plan.ACCELERATION][:,0],
-    #                                                 ModelConstants.T_IDXS,
-    #                                                 action_t=long_action_t)
-    desired_curvature = get_curvature_from_plan(plan[:,Plan.T_FROM_CURRENT_EULER][:,2],
-                                                plan[:,Plan.ORIENTATION_RATE][:,2],
-                                                ModelConstants.T_IDXS,
-                                                v_ego,
-                                                lat_action_t)
+    desired_curvature = plan_curvature
   else:
     desired_accel = model_output['action'][0,1]
-    desired_curvature = model_output['action'][0,0] / (max(min_speed, v_ego))**2
-    #should_stop = (v_ego < 0.3 and desired_accel < 0.1)
+    action_curvature = model_output['action'][0,0] / (max(min_speed, v_ego))**2
+    # 출발 극저속(0~9 km/h)에서는 action 헤드의 미세 영점 편차가 저속 토크 게인과 결합해 좌우 출렁임을 유발하므로
+    # 영점 편차가 없는 기하학적 경로 곡률(plan_curvature)에서 action 곡률로 속도 비율에 따라 매끄럽게 전환한다.
+    if min_speed > ACTION_PLAN_BLEND_START_SPEED and v_ego < min_speed:
+      action_weight = float(np.interp(v_ego, [ACTION_PLAN_BLEND_START_SPEED, min_speed], [0.0, 1.0]))
+      desired_curvature = (1.0 - action_weight) * plan_curvature + action_weight * action_curvature
+    else:
+      desired_curvature = action_curvature
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
   desired_velocity_now = smooth_value(desired_velocity_now, prev_action.desiredVelocity, LONG_SMOOTH_SECONDS)
 
@@ -984,7 +989,7 @@ def main(demo=False):
 
       noo = model_output.pop('_noo', None)  # Springbok NOO v8 drives (jetlink/noo_v8.py)
       action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping,
-                                     1.0 if noo is None else noo.MIN_SPEED)
+                                     ACTION_MIN_SPEED if noo is None else noo.MIN_SPEED)
       if noo is not None and (noo_curvature := noo.take()) is not None:
         action.desiredCurvature = noo_curvature
       if parallax is not None:

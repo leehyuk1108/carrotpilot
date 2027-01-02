@@ -6,7 +6,7 @@ from openpilot.selfdrive.carrot.deceleration_source import external_navigation_c
 
 
 class Guidance(NamedTuple):
-  turn: int  # carState codes 1/2 left/right, 3/4 left/right fork, 7 U-turn
+  turn: int  # carState codes 1/2 left/right, 3/4 left/right fork, 6 tollgate, 7 U-turn
   distance: float
 
 
@@ -27,12 +27,16 @@ def _app_owns_display(sm, start, now):
 
 
 def _maneuver(cs):
-  if (not cs.canValid or cs.canTimeout or cs.gearShifter != 'drive' or not cs.vehicleNaviCurveRouteActive
-      or cs.vehicleNaviCurveRouteState != 1 or cs.vehicleNaviTurnDistanceUnconfirmed):
+  if not cs.canValid or cs.canTimeout or cs.gearShifter != 'drive' or cs.vehicleNaviTurnDistanceUnconfirmed:
     return None
   turn, distance = cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDistance
+  route_active = cs.vehicleNaviCurveRouteActive and cs.vehicleNaviCurveRouteState == 1
+  # 톨게이트(turn == 6)는 경로 안내 중(0x4B8/0x2A3)뿐 아니라 무경로 주행 중 전방 HDA 톨게이트 감지(0x4A3 TollExist)에서도 표시한다.
+  tollgate_ahead = turn == 6 and cs.vehicleNaviTurnSource == 1 and cs.vehicleNaviCurveRouteState in (0, 1)
+  if not route_active and not tollgate_ahead:
+    return None
   if cs.vehicleNaviTurnSource == 1:
-    if turn not in (1, 2, 3, 4, 7):
+    if turn not in (1, 2, 3, 4, 6, 7):
       return None
   elif cs.vehicleNaviTurnSource == 2 and not cs.vehicleNaviTurnDisplayType:
     if turn == -1 and cs.vehicleNaviAdasisForkSide in (1, 2):

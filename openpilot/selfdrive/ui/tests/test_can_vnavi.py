@@ -94,3 +94,14 @@ def test_no_early_exit_at_stop_in_other_direction_for_direct_tbt_or_fork(speed, 
     now = 1. + i * .1
     sm.recv_time = dict.fromkeys(sm, now)
     assert nav.update(sm, 10, now) == Guidance(3 if fork else turn, 10.)
+
+
+def test_tollgate_displays_with_or_without_active_route():
+  sm, nav = SM(), CanVnavi()
+  vars(sm['carState']).update(vehicleNaviTurnSource=1, vehicleNaviTurnInfo=6, vehicleNaviTurnDistance=40.,
+                              vehicleNaviCurveRouteActive=False, vehicleNaviCurveRouteState=0)
+  assert nav.update(sm, 10, 1.) == Guidance(6, 40.)
+  vars(sm['carState']).update(vehicleNaviCurveRouteActive=True, vehicleNaviCurveRouteState=1, vehicleNaviTurnDistance=320.)
+  assert nav.update(sm, 10, 1.05) == Guidance(6, 320.)
+  sm['carState'].vehicleNaviCurveRouteState = 2
+  assert nav.update(sm, 10, 1.1) is None

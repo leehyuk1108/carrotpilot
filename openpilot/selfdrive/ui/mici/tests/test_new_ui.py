@@ -83,7 +83,7 @@ def texts(scene):
   return [call[2] for call in scene.calls if call[0] == 'draw_text_ex']
 
 
-@pytest.mark.parametrize('turn,label', [(1, '좌회전'), (2, '우회전'), (3, '왼쪽 분기'), (4, '오른쪽 분기'), (7, '유턴')])
+@pytest.mark.parametrize('turn,label', [(1, '좌회전'), (2, '우회전'), (3, '왼쪽 분기'), (4, '오른쪽 분기'), (6, '톨게이트'), (7, '유턴')])
 def test_can_card_only_current_maneuver_and_no_overlap(scene, turn, label):
   s = scene
   s.now[0] += 3

@@ -2103,6 +2103,7 @@ class CarState(CarStateBase):
         if tg_dist_only is not None and 0.0 <= tg_dist_only <= 1000.0:
           ret.vehicleNaviTurnInfo = 6
           ret.vehicleNaviTurnDistance = float(max(0.0, tg_dist_only))
+          ret.vehicleNaviTurnSource = 1
           ret.vehicleNaviAvailable = True
       return
 
@@ -2123,6 +2124,7 @@ class CarState(CarStateBase):
     if tg_valid and (best_turn is None or tg_dist < best_turn["target"] - self.totalDistance):
       ret.vehicleNaviTurnInfo = 6
       ret.vehicleNaviTurnDistance = float(max(0.0, tg_dist))
+      ret.vehicleNaviTurnSource = 1
       ret.vehicleNaviAvailable = True
     elif best_turn is not None:
       ret.vehicleNaviTurnInfo = best_turn["type"]
