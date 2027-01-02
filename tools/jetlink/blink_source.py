@@ -61,9 +61,10 @@ def detect_stalk_edges(cs, tracker):
   return l_cnt != prev_l, r_cnt != prev_r
 
 
-def manual_blinker_override(cs, hold, now, left_edge, right_edge):
+def manual_blinker_override(cs, hold, now, left_edge, right_edge, *, native_hold=False):
   """운전자가 물리 깜빡이 레버를 조작하면(래치 고정, 반대 방향 조작, 초기 B1 탭 이후 재조작) 즉시 수동을 우선한다."""
-  if getattr(cs, 'blinkerLever', 0) == 2:
+  lever = getattr(cs, 'blinkerLever', 0)
+  if lever == 2:
     return True
   if getattr(cs, 'turnSignalDriverValid', False) and getattr(cs, 'turnSignalDriverDirection', 0) in (1, 2):
     return True
@@ -75,7 +76,10 @@ def manual_blinker_override(cs, hold, now, left_edge, right_edge):
   same_edge = left_edge if h_dir == 'left' else right_edge
   if opp_lamp or opp_edge:
     return True
-  return same_edge and (now - hold.get('time', now) > 0.75)
+  past_initial_tap = (now - hold.get('time', now)) > 0.75
+  if native_hold and lever == 1 and past_initial_tap:
+    return True
+  return same_edge and past_initial_tap
 
 
 def turn_heading(sm, now):
@@ -129,9 +133,9 @@ def main(fd, ble=False, kick=False):
   with car.CarParams.from_bytes(Params().get('CarParams')) as cp:
     fingerprint = cp.carFingerprint
     front_radar_available = not getattr(cp, 'radarUnavailable', True)
-    # Carrot-B1 BLE 보드 연결 시에는 저속·정차 교차로 대기에서도 끊기지 않도록 B1 물리 연속 홀드(op=4/5)를 사용하고
-    # ADRV_0x1EA 홀드로 수동 레버 입력을 덮어쓰지 않게 한다.
-    native_hold = native_hold_supported(cp) and not kick and not ble
+    # GV80 등 ADRV_0x1EA 홀드 지원 차량(CANFD_INDICATOR_HOLD)은 B1 보드가 초기 1회 원터치 탭만 깨우고
+    # 이후 연속 점멸 유지는 순정 0x1EA(LEFT/RIGHT_BLINK_HOLD)가 끊김 없이(3회 점멸 후 소등 없이) 담당한다.
+    native_hold = native_hold_supported(cp) and not kick
     if getattr(cp, 'passive', False):
       return
     if kick:
@@ -196,8 +200,11 @@ def main(fd, ble=False, kick=False):
                 not (learning.get('address') == mac and learning.get('until', 0) > now))
     cs = sm['carState']
     left_stalk_edge, right_stalk_edge = detect_stalk_edges(cs, stalk_tracker) if ok else (False, False)
-    driver_manual = ok and manual_blinker_override(cs, policy.hold, now, left_stalk_edge, right_stalk_edge)
-    peer_override = fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'
+    driver_manual = ok and manual_blinker_override(cs, policy.hold, now, left_stalk_edge, right_stalk_edge, native_hold=native_hold)
+    # native_hold(ADRV_0x1EA)가 3회 점멸 이후에도 램프를 계속 유지할 때 B1 보드가 이를 driver_override로 오인해
+    # 홀드를 스스로 끊지 않도록, 이미 활성화된 native_hold 중에는 실제 C-CAN 레버 조작(driver_manual)만 수동 개입으로 인정한다.
+    native_holding_active = bool(not kick and native_hold and policy.hold and policy.hold['source'] != 'bluetooth' and activated_id == policy.hold['id'])
+    peer_override = (not native_holding_active) and fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'
     manual_override = driver_manual or peer_override
     # EV4 Jetlink needs an explicit physical request for the BLE lane command.
     # Leave the lane journal intact for DesireHelper and keep its driving gates.
@@ -215,13 +222,13 @@ def main(fd, ble=False, kick=False):
                      for k in ('modelV2', 'carrotMan'))
     travelled = travel.update(now, cs.vEgo, ok, standstill=getattr(cs, 'standstill', False), gear=str(cs.gearShifter))
     holding_turn = automatic.direction is not None
-    auto_valid = not auto_paused and not manual_override and auto_fresh and ok and automatic_control_allowed(
+    # 이미 점등된 좌·우회전 깜빡이(holding_turn)는 신호·보행자 대기를 위해 브레이크를 밟아 cruiseCancelState가 켜져도 유지한다.
+    auto_valid = (holding_turn or not auto_paused) and not manual_override and auto_fresh and ok and automatic_control_allowed(
       cs, sm['carControl'], sm['selfdriveState'], params.get_bool('AlwaysLateral'), holding_turn)
     auto_valid = auto_valid and not navigation_cancelled(sm, now)
-    # 이미 점등된 좌·우회전 깜빡이는 교차로 신호·보행자 대기를 위해 브레이크를 밟아도 회전이 끝날 때까지 유지한다.
     nav_allowed = auto_fresh and navigation_allowed(sm['carrotMan'], cs, ok and sm['carControl'].longActive)
     turn_valid = auto_valid and (holding_turn or nav_allowed)
-    lane_valid = auto_valid and sm['carControl'].latActive
+    lane_valid = (not auto_paused) and auto_valid and sm['carControl'].latActive
     auto = None
     if auto_fresh:
       meta, ss = sm['modelV2'].meta, sm['selfdriveState']
@@ -302,15 +309,18 @@ def main(fd, ble=False, kick=False):
     observation_feedback.prepare(now, hold, meta, cs)
     receiver_override = manual_override
     # Kick reports a verified physical lever override; external receiver echoes
-    # retain their existing confirmed-turn exception unless CAN confirms driver lever action.
-    tbt_turn_hold = bool(not kick and native_hold and not driver_manual and hold and hold['source'] == 'turn' and automatic.journey.active)
-    # A confirmed TBT lamp is maintained by the comma-side lease. Receiver
-    # one-touch ownership ending must not erase the ongoing turn. This cannot
-    # activate a hold whose initial send and lamp were never acknowledged.
-    continuing_turn = (tbt_turn_hold and activated_id == hold['id'] and fresh(feedback.get('stamp'), now, .35) and
+    # retain their existing confirmed-hold lease unless CAN confirms driver lever action.
+    native_continuing_hold = bool(
+      not kick and native_hold and not driver_manual and hold and
+      hold['source'] in ('turn', 'lane', 'observation', 'tbt_display') and
+      (hold['source'] != 'turn' or automatic.journey.active)
+    )
+    # ADRV_0x1EA 연속 홀드는 초기 B1 원터치 탭(3회 점멸 타이머)이 끝난 뒤 보드가 ready/driver_override로 돌아가도
+    # 콤마 측 리스로 회전·차선변경 완료 시점까지 끊김 없이 점멸을 유지한다.
+    continuing_turn = (native_continuing_hold and activated_id == hold['id'] and fresh(feedback.get('stamp'), now, .35) and
                        feedback.get('state') in ('ready', 'waiting', 'driver_override') and
                        feedback.get('accepted_id') in (None, hold['id']))
-    hold = policy.acknowledged(now, activated_id, receiver_override and not tbt_turn_hold)
+    hold = policy.acknowledged(now, activated_id, receiver_override and not native_continuing_hold)
     acknowledged = (hold and fresh(feedback.get('stamp'), now, .35) and feedback.get('accepted_id') == hold['id'] and
                     feedback.get('state') in ('ready', 'waiting', 'waiting_previous_signal')) or continuing_turn
     if not acknowledged:
@@ -323,7 +333,7 @@ def main(fd, ble=False, kick=False):
     activated_id = observation_feedback.activation(now, hold, cs, feedback, acknowledged, activated_id, ok)
     if receiver_override and not continuing_turn:
       release_until = 0.
-    if commands or (receiver_override and not tbt_turn_hold):
+    if commands or (receiver_override and not native_continuing_hold):
       automatic.cancel(now)
       observation.owned = None
       policy.suppressed = True
