@@ -148,6 +148,47 @@ def test_top_center_lane_info_formats_korean_lane_ratio_without_overlapping_guid
   assert guide_box.x == 10 and guide_box.x + guide_box.width < lane_box.x
   assert abs((lane_box.x + lane_box.width * .5) - s.rect.width * .5) <= 1
   assert lane_box.x + lane_box.width < 360 and lane_box.y == 10
+  assert s.renderer.lane_info_box() == lane_box
+
+
+def test_guidance_smoothly_fades_out_for_set_speed_and_fades_back_in(scene, monkeypatch):
+  s = scene
+  spec = importlib.util.spec_from_file_location('_real_hud_filter', ONROAD.parents[3] / 'common/filter_simple.py')
+  filters = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(filters)
+  s.renderer._speed_alpha = filters.FirstOrderFilter(0, 0.1, 1 / 20)
+  s.renderer._guidance_alpha = filters.FirstOrderFilter(1.0, 0.14, 1 / 20)
+  s.now[0] = 20.
+  s.hud._set_speed_changed_time = -10.
+  s.rect = s.module.rl.Rectangle(0, 0, 536, 240)
+  s.ui.vnavi_route_drive = True
+  vars(s.sm['carrotMan']).update(remote='', externalNavigationActive=False, externalNavigationSource='network')
+  vars(s.cs).update(canValid=True, canTimeout=False, vehicleNaviCurveRouteActive=True, vehicleNaviCurveRouteState=1,
+                    gearShifter='drive', vehicleNaviTurnDistanceUnconfirmed=False, vehicleNaviTurnSource=1,
+                    vehicleNaviTurnInfo=2, vehicleNaviTurnDistance=350., vehicleNaviTurnNextDistance=200.)
+  # 1) 목표속도 갱신 시 경로안내가 즉시 뚝 끊기지 않고 서서히 감쇠(페이드아웃)하며 목표속도가 올라온다.
+  s.hud._set_speed_changed_time = s.now[0]
+  guide_alphas = []
+  for _ in range(10):
+    s.calls.clear()
+    s.renderer.draw(s.rect, s.hud)
+    tris = [c[4].a for c in s.calls if c[0] == 'draw_triangle']
+    guide_alphas.append(tris[0] if tris else 0)
+    s.now[0] += 0.05
+  assert 0 < guide_alphas[0] < 255
+  assert guide_alphas == sorted(guide_alphas, reverse=True)
+  assert guide_alphas[-1] < 40
+  # 2) 목표속도 표시 시간(2.5초)이 지나면 목표속도가 사라지면서 경로안내가 서서히 다시 밝아진다(페이드인).
+  s.now[0] = 23.0
+  recover_alphas = []
+  for _ in range(12):
+    s.calls.clear()
+    s.renderer.draw(s.rect, s.hud)
+    tris = [c[4].a for c in s.calls if c[0] == 'draw_triangle']
+    recover_alphas.append(tris[0] if tris else 0)
+    s.now[0] += 0.05
+  assert recover_alphas == sorted(recover_alphas)
+  assert recover_alphas[-1] > 200
 
 
 def test_max_is_temporary_and_uses_real_selected_speed(scene):

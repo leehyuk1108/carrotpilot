@@ -8,8 +8,12 @@ _LABELS = {1: '좌회전', 2: '우회전', 3: '왼쪽 분기', 4: '오른쪽 분
 _LANE_CHANGING_STATES = {'laneChangeStarting', 'laneChangeFinishing', 2, 3}
 
 
-def _arrow(turn, x, y, scale):
-  mint = rl.Color(42, 244, 204, 255)
+def _fade_color(r: int, g: int, b: int, base_a: int, alpha: float):
+  return rl.Color(r, g, b, max(0, min(255, round(base_a * alpha))))
+
+
+def _arrow(turn, x, y, scale, alpha: float = 1.0):
+  mint = _fade_color(42, 244, 204, 255, alpha)
   left = turn in (1, 3)
 
   def point(u, v):
@@ -38,19 +42,22 @@ def _arrow(turn, x, y, scale):
     head(point(28, 2), point(28, 32), point(51, 17))
 
 
-def draw_guidance(rect, font, guide: Guidance, compact: bool = False):
+def draw_guidance(rect, font, guide: Guidance, compact: bool = False, alpha: float = 1.0):
   # 원본 ccNC 카드 그래픽과 색감을 그대로 유지한 채 좌측 상단에 확대 배치한다.
   del compact
+  a = max(0.0, min(1.0, float(alpha)))
+  if a <= 1e-2:
+    return
   scale = min(1.04, (rect.width - 344) / 181)
   if scale < .65:
     return
   x, y = round(rect.x + 10), int(rect.y + 10)
   w, h = round(181 * scale), round(62 * scale)
   box = rl.Rectangle(x, y, w, h)
-  rl.draw_rectangle_rounded(box, .13, 4, rl.Color(71, 81, 96, 250))
-  rl.draw_rectangle_gradient_v(x + 2, y + 1, w - 4, h - 2, rl.Color(86, 99, 116, 255), rl.Color(57, 67, 82, 255))
-  rl.draw_rectangle_rounded_lines_ex(box, .13, 4, 1, rl.Color(199, 217, 241, 48))
-  _arrow(guide.turn, x + 10 * scale, y + 9 * scale, .8 * scale)
+  rl.draw_rectangle_rounded(box, .13, 4, _fade_color(71, 81, 96, 250, a))
+  rl.draw_rectangle_gradient_v(x + 2, y + 1, w - 4, h - 2, _fade_color(86, 99, 116, 255, a), _fade_color(57, 67, 82, 255, a))
+  rl.draw_rectangle_rounded_lines_ex(box, .13, 4, 1, _fade_color(199, 217, 241, 48, a))
+  _arrow(guide.turn, x + 10 * scale, y + 9 * scale, .8 * scale, a)
 
   meters = max(1, round(guide.distance))
   number, unit = (str(meters), 'm') if meters < 1000 else (f'{meters / 1000:.1f}', 'km')
@@ -60,15 +67,16 @@ def draw_guidance(rect, font, guide: Guidance, compact: bool = False):
   size *= min(1., (105 * scale - unit_width) / max(1, width))
   width = measure_text_cached(font, number, size).x
   text_x = x + 64 * scale
-  rl.draw_text_ex(font, number, rl.Vector2(text_x, y + 19 * scale - size * .58), size, 0, rl.WHITE)
-  rl.draw_text_ex(font, unit, rl.Vector2(text_x + width + 4 * scale, y + 14 * scale), 18 * scale, 0, rl.WHITE)
-  rl.draw_text_ex(font, _LABELS[guide.turn], rl.Vector2(text_x, y + 36 * scale), 16 * scale, 0, rl.WHITE)
+  text_col = rl.WHITE if a >= 0.999 else _fade_color(255, 255, 255, 255, a)
+  rl.draw_text_ex(font, number, rl.Vector2(text_x, y + 19 * scale - size * .58), size, 0, text_col)
+  rl.draw_text_ex(font, unit, rl.Vector2(text_x + width + 4 * scale, y + 14 * scale), 18 * scale, 0, text_col)
+  rl.draw_text_ex(font, _LABELS[guide.turn], rl.Vector2(text_x, y + 36 * scale), 16 * scale, 0, text_col)
 
 
 def draw_lane_info(rect, font, label: str):
   # 좌측 상단 경로안내(x<=198)와 우측 상단 JETSON/eGPU 배지(x>=400) 사이의 상단 정중앙에 표시한다.
   if not label or rect.width < 360:
-    return
+    return None
   size = 21
   pad_x, h = 13, 36
   max_w = min(136, max(96, int(rect.width - 398)))
@@ -86,6 +94,7 @@ def draw_lane_info(rect, font, label: str):
   tx = x + (w - measured.x) * .5
   ty = y + (h - measured.y) * .5
   rl.draw_text_ex(font, label, rl.Vector2(tx, ty), size, 0, rl.WHITE)
+  return box
 
 
 def _sample_y(line, idx: int) -> float | None:

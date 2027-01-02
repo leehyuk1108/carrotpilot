@@ -338,8 +338,14 @@ class HudRenderer(Widget):
     if new_ui:
       self._wayon_hud.draw(rect, self)
       if self._can_draw_top_icons or self._status_timer_visible:
-        tl_y = 78 if getattr(self._wayon_hud, "drawing_top_center", lambda: False)() else 40
-        self._draw_traffic_light_info(int(rect.x + 212), int(rect.y + tl_y))
+        lane_box = getattr(self._wayon_hud, "lane_info_box", lambda: None)()
+        if lane_box is not None:
+          tl_x = int(lane_box.x + lane_box.width + 8)
+          tl_y = int(lane_box.y + lane_box.height * 0.5)
+        else:
+          tl_x = int(rect.x + rect.width * 0.5 + 56)
+          tl_y = int(rect.y + 28)
+        self._draw_traffic_light_info(tl_x, tl_y, True)
       if self._can_draw_top_icons and not self._status_timer_visible:
         self._draw_egpu_badge(rect)
       return
@@ -1130,22 +1136,22 @@ class HudRenderer(Widget):
     text_size = measure_text_cached(self._font_display, txt, font_size)
     draw_text_ui_style(txt, cx, cy, font_size, color, font=self._font_display, border_width=1.0, shadow_offset=8.0, align="center", y_offset=0.0)
 
-  def _draw_traffic_light_info(self, pos_x: int, pos_y: int) -> bool:
+  def _draw_traffic_light_info(self, pos_x: int, pos_y: int, compact: bool = False) -> bool:
     info = self._traffic_light_info
     if not info:
       return False
 
+    lamp_size = 17 if compact else 24
     if info["lamp"] == "paused":
       from openpilot.selfdrive.ui.signal_status import draw_signal_pause
-      draw_signal_pause(pos_x + 24, pos_y, 24)
+      draw_signal_pause(pos_x + lamp_size, pos_y, lamp_size)
       return True
 
     lamp = info["lamp"]
     remain = str(info["remain"])
 
-    lamp_size = 24
-    remain_font = 28
-    gap = 5
+    remain_font = 22 if compact else 28
+    gap = 4 if compact else 5
 
     remain_size = measure_text_cached(self._font_semi_bold, remain, remain_font)
 

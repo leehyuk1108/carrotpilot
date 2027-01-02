@@ -27,6 +27,7 @@ class WayonHud:
     self._critical_wheel = gui_app.texture("icons_mici/wheel_critical.png", 50, 50)
     self._exclamation = gui_app.texture("icons_mici/exclamation_point.png", 9, 44)
     self._speed_alpha = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
+    self._guidance_alpha = FirstOrderFilter(0, 0.14, 1 / gui_app.target_fps)
     self._wheel_alpha = FirstOrderFilter(0, 0.05, 1 / gui_app.target_fps)
     self._wheel_y = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self.reset()
@@ -39,7 +40,9 @@ class WayonHud:
     self._lane_info.reset()
     self._guidance_visible = False
     self._lane_info_visible = False
-    self._speed_alpha.x = self._wheel_alpha.x = self._wheel_y.x = 0
+    self._lane_box = None
+    self._active_guide = None
+    self._speed_alpha.x = self._guidance_alpha.x = self._wheel_alpha.x = self._wheel_y.x = 0
     self._torque_bar._torque_filter.x = self._torque_bar._torque_line_alpha_filter.x = 0
     self._torque_bar.lateral_active = False
     self._started_frame = ui_state.started_frame
@@ -55,6 +58,9 @@ class WayonHud:
 
   def drawing_top_center(self) -> bool:
     return self._lane_info_visible
+
+  def lane_info_box(self):
+    return self._lane_box if self._lane_info_visible else None
 
   def draw(self, rect: rl.Rectangle, hud):
     if self._started_frame != ui_state.started_frame:
@@ -80,33 +86,49 @@ class WayonHud:
 
     # Warnings/timers take this space immediately, not after a fade-out.
     clear = hud._can_draw_top_icons and not hud._status_timer_visible
+    show_speed = False
     if fresh and clear and not self._blind_spots.left_visible:
-      show_speed = hud.is_cruise_set and hud._engaged and 0 <= rl.get_time() - hud._set_speed_changed_time < 2.5
+      show_speed = bool(hud.is_cruise_set and hud._engaged and 0 <= rl.get_time() - hud._set_speed_changed_time < 2.5)
       self._speed_alpha.update(show_speed)
     else:
       self._speed_alpha.x = 0
-    if self.drawing_set_speed():
-      self._draw_set_speed(rect, hud)
 
     car_state = sm["carState"]
     badges_clear = bottom_clear and clear
     self._guidance_visible = False
     self._lane_info_visible = False
+    self._lane_box = None
+    guide = None
     if fresh and getattr(ui_state, 'vnavi_route_drive', False):
       guide = self._vnavi.update(sm, ui_state.started_frame, time.monotonic())
-      if guide and badges_clear and not self.drawing_set_speed():
-        compact = any(getattr(ui_state, key, False) for key in (
-          'jetlink_badge', 'usbgpu_delivery_badge', 'usbgpu_recovery_badge', 'usbgpu_present',
-          'usbgpu_active', 'usbgpu_loading', 'usbgpu_startup_failed'))
-        draw_guidance(rect, hud._font_semi_bold, guide, compact)
-        self._guidance_visible = True
     else:
       self._vnavi.reset()
+
+    if not badges_clear or guide is None:
+      self._guidance_alpha.x = 0
+      self._active_guide = None
+    else:
+      self._active_guide = guide
+      # 좌측 상단 목표속도(MAX) 표시가 필요할 때는 목표속도를 우선해 경로안내가 서서히 페이드아웃되고,
+      # 목표속도 표시가 끝나면 경로안내가 다시 서서히 페이드인된다.
+      self._guidance_alpha.update(0.0 if show_speed else 1.0)
+
+    guide_alpha = self._guidance_alpha.x * max(0.0, 1.0 - self._speed_alpha.x * 0.75)
+    if guide_alpha > 1e-2 and self._active_guide is not None:
+      compact = any(getattr(ui_state, key, False) for key in (
+        'jetlink_badge', 'usbgpu_delivery_badge', 'usbgpu_recovery_badge', 'usbgpu_present',
+        'usbgpu_active', 'usbgpu_loading', 'usbgpu_startup_failed'))
+      draw_guidance(rect, hud._font_semi_bold, self._active_guide, compact, alpha=guide_alpha)
+      self._guidance_visible = True
+
+    if self.drawing_set_speed():
+      self._draw_set_speed(rect, hud)
+
     if fresh:
       lane_label = self._lane_info.update(sm, ui_state.started_frame)
       if lane_label and badges_clear:
-        draw_lane_info(rect, hud._font_semi_bold, lane_label)
-        self._lane_info_visible = True
+        self._lane_box = draw_lane_info(rect, hud._font_semi_bold, lane_label)
+        self._lane_info_visible = self._lane_box is not None
     else:
       self._lane_info.reset()
     now = rl.get_time()
