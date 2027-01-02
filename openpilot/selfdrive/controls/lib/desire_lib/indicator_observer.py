@@ -445,11 +445,15 @@ class ModelIndicator:
           direction = 1 if index in (1, 3) else 2
           # Dominant categorical prediction, not merely a nonzero softmax value.
           opposite = max(probs[i] for i in ((2, 4) if direction == 1 else (1, 3)))
-          turn_motion = (yaw_rate is not None and math.isfinite(yaw_rate) and
+          # 일반 굽은 차로 주행(following_road_curve)이나 완만한 도로 굴곡(조향각 < 35°)에서는
+          # model_turn 깜빡이가 오작동하지 않도록 실제 교차로 회전 조건을 확인한다.
+          on_road_curve = index < 3 and following_road_curve(md, cs.vEgo, yaw_rate)
+          turn_motion = (not on_road_curve and yaw_rate is not None and math.isfinite(yaw_rate) and
                          math.isfinite(cs.steeringAngleDeg) and
-                         cs.steeringAngleDeg * (1 if direction == 1 else -1) >= 15 and
-                         yaw_rate * (-1 if direction == 1 else 1) >= math.radians(3))
-          if probs[index] >= .5 and probs[index] >= probs[0] and probs[index]-opposite >= .3 and (index >= 3 or turn_motion):
+                         cs.steeringAngleDeg * (1 if direction == 1 else -1) >= 35 and
+                         yaw_rate * (-1 if direction == 1 else 1) >= math.radians(6))
+          min_prob = .65 if index < 3 else .5
+          if probs[index] >= min_prob and probs[index] >= probs[0] and probs[index]-opposite >= .3 and (index >= 3 or turn_motion):
             if index < 3 or cs.vEgo >= 30/3.6 and boundary_approach(self.approach, direction, .15):
               candidate = (direction, 'model_turn' if index < 3 else 'model_desire')
           if candidate is None and probs[0] == max(probs) and cs.vEgo >= 30/3.6:

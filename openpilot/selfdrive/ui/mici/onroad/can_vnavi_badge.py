@@ -43,43 +43,48 @@ def _arrow(turn, x, y, scale, alpha: float = 1.0):
 
 
 def draw_guidance(rect, font, guide: Guidance, compact: bool = False, alpha: float = 1.0):
-  # 원본 ccNC 카드 그래픽과 색감을 그대로 유지한 채 좌측 상단에 확대 배치한다.
+  # 원본 ccNC 카드 그래픽과 색감을 그대로 유지한 채 좌측 상단 가용 영역(BSM y=100 위, 중앙 차로표시 x=214 왼쪽)을 최대로 키워 그린다.
   del compact
   a = max(0.0, min(1.0, float(alpha)))
   if a <= 1e-2:
     return
-  scale = min(1.04, (rect.width - 344) / 181)
+  scale = min(1.0, (rect.width - 328) / 208)
   if scale < .65:
     return
-  x, y = round(rect.x + 10), int(rect.y + 10)
-  w, h = round(181 * scale), round(62 * scale)
+  x, y = round(rect.x + 4), int(rect.y + 4)
+  w, h = round(208 * scale), round(94 * scale)
   box = rl.Rectangle(x, y, w, h)
   rl.draw_rectangle_rounded(box, .13, 4, _fade_color(71, 81, 96, 250, a))
   rl.draw_rectangle_gradient_v(x + 2, y + 1, w - 4, h - 2, _fade_color(86, 99, 116, 255, a), _fade_color(57, 67, 82, 255, a))
-  rl.draw_rectangle_rounded_lines_ex(box, .13, 4, 1, _fade_color(199, 217, 241, 48, a))
-  _arrow(guide.turn, x + 10 * scale, y + 9 * scale, .8 * scale, a)
+  rl.draw_rectangle_rounded_lines_ex(box, .13, 4, 1, _fade_color(199, 217, 241, 52, a))
+  _arrow(guide.turn, x + 8 * scale, y + 16 * scale, 1.14 * scale, a)
 
   meters = max(1, round(guide.distance))
   number, unit = (str(meters), 'm') if meters < 1000 else (f'{meters / 1000:.1f}', 'km')
-  size = 33 * scale
-  unit_width = measure_text_cached(font, unit, 18 * scale).x
+  size = 48 * scale
+  unit_size = 24 * scale
+  unit_width = measure_text_cached(font, unit, unit_size).x
   width = measure_text_cached(font, number, size).x
-  size *= min(1., (105 * scale - unit_width) / max(1, width))
+  size *= min(1., (120 * scale - unit_width) / max(1, width))
   width = measure_text_cached(font, number, size).x
-  text_x = x + 64 * scale
+  text_x = x + 76 * scale
   text_col = rl.WHITE if a >= 0.999 else _fade_color(255, 255, 255, 255, a)
-  rl.draw_text_ex(font, number, rl.Vector2(text_x, y + 19 * scale - size * .58), size, 0, text_col)
-  rl.draw_text_ex(font, unit, rl.Vector2(text_x + width + 4 * scale, y + 14 * scale), 18 * scale, 0, text_col)
-  rl.draw_text_ex(font, _LABELS[guide.turn], rl.Vector2(text_x, y + 36 * scale), 16 * scale, 0, text_col)
+  rl.draw_text_ex(font, number, rl.Vector2(text_x, y + 29 * scale - size * .58), size, 0, text_col)
+  rl.draw_text_ex(font, unit, rl.Vector2(text_x + width + 4 * scale, y + 21 * scale), unit_size, 0, text_col)
+  lbl = _LABELS[guide.turn]
+  lbl_size = 25 * scale
+  lbl_w = measure_text_cached(font, lbl, lbl_size).x
+  lbl_size *= min(1., (124 * scale) / max(1, lbl_w))
+  rl.draw_text_ex(font, lbl, rl.Vector2(text_x, y + 57 * scale), lbl_size, 0, text_col)
 
 
 def draw_lane_info(rect, font, label: str):
-  # 좌측 상단 경로안내(x<=198)와 우측 상단 JETSON/eGPU 배지(x>=400) 사이의 상단 정중앙에 표시한다.
+  # 좌측 상단 대형 경로안내(x<=208)와 우측 상단 JETSON/eGPU 배지(x>=400) 사이의 상단 정중앙에 표시한다.
   if not label or rect.width < 360:
     return None
   size = 21
-  pad_x, h = 13, 36
-  max_w = min(136, max(96, int(rect.width - 398)))
+  pad_x, h = 12, 36
+  max_w = min(108, max(92, int(rect.width - 428)))
   measured = measure_text_cached(font, label, size)
   if measured.x + pad_x * 2 > max_w:
     size *= (max_w - pad_x * 2) / max(1., measured.x)

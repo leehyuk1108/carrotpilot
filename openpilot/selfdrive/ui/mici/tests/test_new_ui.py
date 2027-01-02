@@ -101,8 +101,8 @@ def test_can_card_only_current_maneuver_and_no_overlap(scene, turn, label):
     assert s.renderer.drawing_top_icons()
     boxes = [c[1] for c in s.calls if c[0] == 'draw_rectangle_rounded']
     box = boxes[-1]
-    assert box.width == 188 and box.height == 64
-    assert box.x == 10 and box.x + box.width <= 200 and box.y == 10 and box.y + box.height < 100
+    assert box.width == 208 and box.height == 94
+    assert box.x == 4 and box.x + box.width <= 212 and box.y == 4 and box.y + box.height < 100
     a, b, c, tri_color = next(call[1:5] for call in s.calls if call[0] == 'draw_triangle')
     assert (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y) < 0
     assert tuple(tri_color) == (42, 244, 204, 255)
@@ -145,7 +145,7 @@ def test_top_center_lane_info_formats_korean_lane_ratio_without_overlapping_guid
   assert s.renderer.drawing_top_center()
   guide_box, lane_box = [c[1] for c in s.calls if c[0] == 'draw_rectangle_rounded']
   # 좌측 상단 경로안내와 상단 정중앙 차로 배지가 겹치지 않고 우측 JETSON 영역(x>=400)과도 분리된다.
-  assert guide_box.x == 10 and guide_box.x + guide_box.width < lane_box.x
+  assert guide_box.x == 4 and guide_box.x + guide_box.width < lane_box.x
   assert abs((lane_box.x + lane_box.width * .5) - s.rect.width * .5) <= 1
   assert lane_box.x + lane_box.width < 360 and lane_box.y == 10
   assert s.renderer.lane_info_box() == lane_box

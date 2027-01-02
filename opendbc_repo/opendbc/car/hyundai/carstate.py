@@ -1443,6 +1443,7 @@ class CarState(CarStateBase):
       self.vehicleNaviGv80ForkEvents = []
     if hasattr(self, "vehicleNaviGv80MainStubBuffer"):
       self.vehicleNaviGv80MainStubBuffer = []
+    self.vehicleNaviGv80LastSub0Offset = None
     if hasattr(self, "vehicleNaviGv80TollgateTarget"):
       self.vehicleNaviGv80TollgateTarget = None
     self.vehicleNaviEvents = []
@@ -1928,6 +1929,7 @@ class CarState(CarStateBase):
       self.vehicleNaviGv80ForkEvents.clear()
       self.vehicleNaviGv80MainStubBuffer.clear()
       self.vehicleNaviGv80TollgateTarget = None
+      self.vehicleNaviGv80LastSub0Offset = None
     on_city_road = bool(hda_fresh and link_class not in (1, 2))
     after = max(previous_ts, self.vehicleNaviRouteResetTimestamp)
     for ts, values in self._vehicle_navi_stub_batch(cp, LEGACY_NAVI_SEGMENT_4B5_MSG):
@@ -1939,6 +1941,7 @@ class CarState(CarStateBase):
       sub_path = (header >> 21) & 0x07
       if (header >> 13) & 0x3f == path and (raw[4] & 7) != 7 and not raw[4] & VEHICLE_NAVI_SEGMENT_4B5_ACTIVE_MASK:
         self.vehicleNaviGv80MainStubBuffer.clear()
+        self.vehicleNaviGv80LastSub0Offset = None
       if ((header >> 13) & 0x3f != path or (raw[4] & 7) == 7 or
           not raw[4] & VEHICLE_NAVI_SEGMENT_4B5_ACTIVE_MASK or
           not 0 < offset <= VEHICLE_NAVI_JUNCTION_MAX_DISTANCE):
@@ -1946,6 +1949,14 @@ class CarState(CarStateBase):
       turn_angle = int.from_bytes(raw[5:6], "little", signed=True) * 1.40625
       fow = raw[6] & 0x0f
       if sub_path == 0 and raw[3] == VEHICLE_NAVI_GV80_TBT_TURN_TYPE:
+        prev_sub0 = getattr(self, "vehicleNaviGv80LastSub0Offset", None)
+        if prev_sub0 is not None and float(offset) + 500.0 < prev_sub0:
+          # ccNC 경로 재탐색·호라이즌 재구축 시 0x4B5 sub=0 오프셋이 ~2000m에서 근거리(예: 33m/161m)로 급감하며
+          # 0->2000m 스캔을 새로 송출한다. 이전 경로의 잔존 회전이 새 근접 회전과 충돌해 invalid 처리되지 않도록 즉시 교체한다.
+          self.vehicleNaviTbtTurnEvents.clear()
+          self.vehicleNaviGv80ForkEvents.clear()
+          self.vehicleNaviGv80MainStubBuffer.clear()
+        self.vehicleNaviGv80LastSub0Offset = float(offset)
         self.vehicleNaviGv80MainStubBuffer.append({
           "ts": ts, "path": path, "offset": float(offset),
           "target": self.totalDistance + float(offset),
@@ -2052,6 +2063,7 @@ class CarState(CarStateBase):
         return
     self.vehicleNaviTbtTurnEvents.clear()
     self.vehicleNaviGv80TollgateTarget = None
+    self.vehicleNaviGv80LastSub0Offset = None
 
   def _update_gv80_navi_match_output(self, ret, link_class, hda_fresh, *, tbt_pending=False):
     is_gv80_navi = bool(getattr(self, "gv80_navi", False))

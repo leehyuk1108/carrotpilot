@@ -2353,16 +2353,15 @@ class DesireHelper:
 
     nav_allowed = navigation_allowed(carrotMan, carstate, indicator_valid and long_active)
     turning = self.turn_direction != TurnDirection.none
-    lc_signaling = self.lane_change_state in (
-      LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing
-    )
+    lc_active = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+    lc_signaling = lc_active or self.lane_change_state == LaneChangeState.preLaneChange
+    atc_auto_lc_committed = self.auto_lane_change_enable and self.atc_type in ("fork right", "atc right")
+    atc_lc_signaling = lc_signaling if atc_auto_lc_committed else lc_active
     target_dir = self.lane_change_direction
     if target_dir == LaneChangeDirection.none and self.lane_change_state == LaneChangeState.preLaneChange:
       if self.auto_overtake_direction != LaneChangeDirection.none:
         target_dir = self.auto_overtake_direction
-      elif self.atc_active == 1 and self.atc_type in ("fork left", "atc left"):
-        target_dir = LaneChangeDirection.left
-      elif self.atc_active == 1 and self.atc_type in ("fork right", "atc right"):
+      elif self.atc_active == 1 and atc_auto_lc_committed:
         target_dir = LaneChangeDirection.right
       elif self.highway_lane.active and self.highway_lane.confirmed:
         target_dir = LaneChangeDirection.left if self.highway_lane.side == BLINKER_LEFT else LaneChangeDirection.right
@@ -2388,7 +2387,7 @@ class DesireHelper:
         if turning and self.atc_type in ("turn left", "turn right"):
           self.auto_turn_signal = target_dir
           self.auto_turn_signal_lane_change = False
-        elif lc_signaling and target_dir != LaneChangeDirection.none and self.atc_type in ("fork left", "fork right", "atc left", "atc right"):
+        elif atc_lc_signaling and target_dir != LaneChangeDirection.none and self.atc_type in ("fork left", "fork right", "atc left", "atc right"):
           self.auto_turn_signal = target_dir
           self.auto_turn_signal_lane_change = True
       elif (self.auto_turn_signal == LaneChangeDirection.none and lc_signaling and
