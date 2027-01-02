@@ -5,11 +5,11 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import LANE_CHANGE_SP
 from openpilot.selfdrive.controls.lib.desire_lib.lane_estimator import atc_lane_change_unneeded
 from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import right_front_clear as right_front_clear
 
-CONFIRM_SEC = 1.0
+CONFIRM_SEC = 0.25
 REPEAT_DELAY_SEC = 2.0
 START_TIMEOUT_SEC = 4.0
 MANEUVER_TIMEOUT_SEC = 15.0
-TBT_DISTANCE_MAX_M = 250.0
+TBT_DISTANCE_MAX_M = 270.0
 INDICATOR_SPEED_MIN = 10 / 3.6
 
 

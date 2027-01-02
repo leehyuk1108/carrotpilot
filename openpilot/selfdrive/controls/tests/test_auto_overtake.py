@@ -272,6 +272,39 @@ class TestAutoOvertakeAndIsolation(unittest.TestCase):
     self.assertTrue(off_hours)
     self.assertTrue(h._overtake_lane_confirmed(hw_car, allow_blue_dashed=off_hours))
 
+  def test_preemptive_overtake_preblink_and_manual_stalk_priority(self):
+    h = self._new_helper(has_rear_bsm=True, external_blinker=True, enable_return=True)
+    h.laneChangeDelay = 0.0
+    nav = SimpleNamespace(atcType="none", xDistToTurn=0.0, carrotCmdIndex=0, carrotCmd="", carrotArg="")
+    car = _make_car_state(98.0, 110.0)
+    radar = SimpleNamespace(leadOne=SimpleNamespace(status=True, dRel=18.0))
+    model = SimpleNamespace(orientationRate=SimpleNamespace(z=[0.0] * 33), laneLines=[], laneLineProbs=[])
+    h.auto_overtake_slow_timer = 9.95
+    h.auto_overtake_left_clear_timer = 0.20
+    h.update(car, model, True, 0.1, nav, radar)
+    h.update(car, model, True, 0.1, nav, radar)
+    h.update_external_indicators(car, model, True, nav, carrot_fresh=True, indicator_valid=True, long_active=True)
+    self.assertEqual(h.lane_change_state, log.LaneChangeState.preLaneChange)
+    self.assertEqual(h.auto_turn_signal, log.LaneChangeDirection.left)
+
+    pre_blink_m = 0.0
+    for _ in range(30):
+      if h.lane_change_state != log.LaneChangeState.preLaneChange:
+        break
+      pre_blink_m += car.vEgo * 0.05
+      h.update(car, model, True, 0.1, nav, radar)
+      h.update_external_indicators(car, model, True, nav, carrot_fresh=True, indicator_valid=True, long_active=True)
+      self.assertEqual(h.auto_turn_signal, log.LaneChangeDirection.left)
+    self.assertEqual(h.lane_change_state, log.LaneChangeState.laneChangeStarting)
+    self.assertGreaterEqual(pre_blink_m, 19.0)
+
+    # 운전자가 반대 방향 또는 래치 수동 깜빡이를 켜면 자동 깜빡이를 즉시 해제하고 수동을 우선한다.
+    manual_car = _make_car_state(98.0, 110.0, right_blinker=True)
+    manual_car.blinkerLever = 2
+    h.update(manual_car, model, True, 0.1, nav, radar)
+    h.update_external_indicators(manual_car, model, True, nav, carrot_fresh=True, indicator_valid=True, long_active=True)
+    self.assertEqual(h.auto_turn_signal, log.LaneChangeDirection.none)
+
 
 if __name__ == "__main__":
   unittest.main()

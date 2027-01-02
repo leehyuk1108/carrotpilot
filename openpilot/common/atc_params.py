@@ -3,10 +3,10 @@ RIGHT_LANE_CHANGE_LOCAL_MAX_M = 500
 
 
 def atc_activation_distance(limit_kph: float) -> float:
-  """Transition from preparation to active guidance at 160/200/350 m for 30/50/100 km/h."""
+  """Transition from preparation to active guidance at 180/220/370 m for 30/50/100 km/h (+20 m lead-in)."""
   if limit_kph <= 50:
-    return 160. + 2. * (max(limit_kph, 30.) - 30.)
-  return 200. + 3. * (min(limit_kph, 100.) - 50.)
+    return 180. + 2. * (max(limit_kph, 30.) - 30.)
+  return 220. + 3. * (min(limit_kph, 100.) - 50.)
 
 
 def right_lane_change_distance(params, *, highway=False):

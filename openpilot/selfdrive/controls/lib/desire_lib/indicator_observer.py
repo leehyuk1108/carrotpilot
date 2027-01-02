@@ -303,8 +303,9 @@ class ModelIndicator:
       return
     try:
       echo = self.active is not None and self.tap_echo.matches(now, cs, self.active.direction, self.request_time, feedback)
+      lever_ok = not cs.blinkerLever or echo or (self.active is not None and cs.blinkerLever == 1)
       common = (valid and cs.canValid and str(cs.gearShifter) == 'drive' and not cs.trailerConnected and
-                not cs.steerFaultTemporary and not cs.steerFaultPermanent and (not cs.blinkerLever or echo) and
+                not cs.steerFaultTemporary and not cs.steerFaultPermanent and lever_ok and
                 math.isfinite(cs.vEgo) and math.isfinite(cs.steeringTorque))
       if self.active:
         promoted = False

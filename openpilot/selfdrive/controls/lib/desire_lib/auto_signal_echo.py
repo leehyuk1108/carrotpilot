@@ -66,7 +66,7 @@ class AutoSignalEcho:
         if not self.side and not physical and not driver and not lever:
           return inputs
         override = True
-      elif (physical or lever) and now - sent > .5:
+      elif (physical or lever == LEVER_LATCHED) and now - sent > .5:
         override = True
       else:
         self.side = side
@@ -74,7 +74,7 @@ class AutoSignalEcho:
       # Remaining lamp flashes only. A new stalk edge always belongs to the driver.
       self.tail += DT_MDL
       self.dark = 0. if cs.leftBlinker or cs.rightBlinker else self.dark + DT_MDL
-      override = physical or lever or self.dark >= .6 or self.tail >= 1.5
+      override = physical or lever == LEVER_LATCHED or (lever and self.tail >= .35) or self.dark >= .6 or self.tail >= 1.5
     if override:
       self.blocked = bool(self.request)
       # A stale report or a timeout cannot create a new rising edge on a steady lamp.

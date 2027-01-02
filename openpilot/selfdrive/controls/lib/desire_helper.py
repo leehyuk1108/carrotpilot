@@ -202,6 +202,7 @@ class DesireHelper:
     self.auto_signal_echo_age = 0.0
     self.auto_signal_echo_dark_timer = 0.0
     self.auto_signal_echo_tail_timer = 0.0
+    self.manual_blinker_override = False
 
     # keep pulse
     self.keep_pulse_timer = 0.0
@@ -420,9 +421,8 @@ class DesireHelper:
     driver_valid = bool(getattr(carstate, "turnSignalDriverValid", False))
     driver_dir = int(getattr(carstate, "turnSignalDriverDirection", 0) or 0) if driver_valid else BLINKER_NONE
 
-    post_finish_driver_tap = (
-      not self.auto_signal_echo_active and
-      self.auto_signal_echo_age > AUTO_SIGNAL_ECHO_STARTUP_TAP_S and
+    same_side_driver_tap = (
+      self.auto_signal_echo_age > max(AUTO_SIGNAL_ECHO_STARTUP_TAP_S, 0.75) and
       physical_stalk_press == echo_side
     )
     real_driver_override = (
@@ -430,11 +430,12 @@ class DesireHelper:
       physical_stalk_press == opp_side or
       bool(raw_lamps & opp_side) or
       driver_dir in (BLINKER_LEFT, BLINKER_RIGHT) or
-      post_finish_driver_tap
+      same_side_driver_tap
     )
     if real_driver_override:
       if driver_st == echo_side:
         driver_changed = True
+      self.manual_blinker_override = True
       self.auto_signal_echo_side = BLINKER_NONE
       self.auto_signal_echo_active = False
       self.auto_signal_echo_age = 0.0
@@ -1470,7 +1471,10 @@ class DesireHelper:
                   (self.right.lane_available or self.right.edge_available)
     if self.centerline_wrong_way_timer >= 1.5 and self.centerline_guard_cooldown <= 0.0 and \
        self.carrot_lane_change_count == 0 and right_clear:
-      self.carrot_lane_change_count = max(int(0.5 / DT_MDL), int((self.laneChangeDelay + 0.5) / DT_MDL))
+      eff_delay = self.laneChangeDelay
+      if self.boundary_indicator_supported and self.auto_blinker_mode >= 2:
+        eff_delay = max(eff_delay, min(1.1, max(0.7, 20.0 / max(float(carstate.vEgo), 10.0))))
+      self.carrot_lane_change_count = max(int(0.5 / DT_MDL), int((eff_delay + 0.5) / DT_MDL))
       self.carrot_blinker_state = BLINKER_RIGHT
       self.centerline_wrong_way_timer = 0.0
       self.centerline_return_active = True
@@ -1545,7 +1549,10 @@ class DesireHelper:
     if self.lane_change_state != LaneChangeState.off or self.carrot_lane_change_count > 0:
       return
 
-    pulse_frames = max(int(0.5 / DT_MDL), int((self.laneChangeDelay + 0.5) / DT_MDL))
+    eff_delay = self.laneChangeDelay
+    if self.boundary_indicator_supported and self.auto_blinker_mode >= 2:
+      eff_delay = max(eff_delay, min(1.1, max(0.7, 20.0 / max(float(carstate.vEgo), 10.0))))
+    pulse_frames = max(int(0.5 / DT_MDL), int((eff_delay + 0.5) / DT_MDL))
 
     if self.auto_overtake_return_pending:
       if not self.autoOvertakeReturnEnabled:
@@ -1688,6 +1695,7 @@ class DesireHelper:
     prev_lane_change_state = self.lane_change_state
     lever_decided_turn = False
     self.bsm_aborted = False
+    self.manual_blinker_override = False
     overtake_completed = False
 
     # per-side compute (좌/우 모두)
@@ -1965,7 +1973,16 @@ class DesireHelper:
              not below_lane_change_speed and side is not None:
             self.lane_change_state = LaneChangeState.preLaneChange
             self.lane_change_ll_prob = 1.0
-            self.lane_change_delay = self.laneChangeDelay
+            is_auto_lc = not driver_enabled and (
+              self.auto_overtake_in_progress or self.auto_overtake_return_in_progress or
+              self.centerline_return_active
+            )
+            if is_auto_lc and self.boundary_indicator_supported and self.auto_blinker_mode >= 2:
+              # 자동 차선변경·추월 결정 시 조향 시작 약 20m 전부터 방향지시등이 먼저 점등되도록 선행 점멸 시간을 확보한다.
+              lead_in_s = min(1.1, max(0.7, 20.0 / max(float(v_ego), 10.0)))
+              self.lane_change_delay = max(self.laneChangeDelay, lead_in_s)
+            else:
+              self.lane_change_delay = self.laneChangeDelay
 
             # 맨 끝 차선이 아니면, ATC 자동 차선변경 비활성
             # (원본 유지: 차선 존재하거나 geom 가능하면 auto off, 아니면 on)
@@ -2016,7 +2033,10 @@ class DesireHelper:
               # Driver blinkers retain the existing retry behavior.
               block_released_auto = block_released and (driver_enabled or self.auto_lane_change_enable) and \
                                     not atc_lane_change_retry_line_blocked
-              start_gate = (side.lane_change_available_geom and (self.lane_change_delay == 0 or self.auto_overtake_fast_triggered)) or \
+              fast_skip_delay = self.auto_overtake_fast_triggered and not (
+                self.boundary_indicator_supported and self.auto_blinker_mode >= 2
+              )
+              start_gate = (side.lane_change_available_geom and (self.lane_change_delay == 0 or fast_skip_delay)) or \
                            side.lane_line_info_edge_detect or solid_line_blocked or block_released_auto or atc_line_release
               if stock_codes is not None and not (self.centerline_return_active and blinker_state == BLINKER_RIGHT):
                 stock_line = stock_codes[0 if blinker_state == BLINKER_LEFT else 1]
@@ -2027,7 +2047,7 @@ class DesireHelper:
                   atc_line_release = False
                   start_gate = (stock_line == 1 and solid_line_blocked and driver_enabled and
                                 torque_applied and side_clear_without_line)
-                start_gate = start_gate and (self.lane_change_delay == 0 or self.auto_overtake_fast_triggered)
+                start_gate = start_gate and (self.lane_change_delay == 0 or fast_skip_delay)
               if self.centerline_return_active and not driver_enabled:
                 cl_still_clear = (not self.right.side_object_detected) and (self.right.bsd_hold_counter == 0) and \
                                  (not carstate.rightBlindspot) and (getattr(self.right, "lane_width", 0.0) >= 2.2) and \
@@ -2265,15 +2285,16 @@ class DesireHelper:
     self.bsm_abort_alert = self.bsm_abort_alert_side if self.bsm_abort_alert_frames > 0 else LaneChangeDirection.none
 
     lc_active_states = (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
-    if self.lane_change_state not in lc_active_states:
+    lc_signal_states = (LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+    if self.lane_change_state not in lc_signal_states:
       self.auto_overtake_direction = LaneChangeDirection.none
-    elif prev_lane_change_state not in lc_active_states:
+    elif not (driver_enabled or physical_stalk_press or remote or self.web_change):
+      if self.auto_overtake_in_progress:
+        self.auto_overtake_direction = LaneChangeDirection.left
+      elif self.auto_overtake_return_in_progress or self.centerline_return_active:
+        self.auto_overtake_direction = LaneChangeDirection.right
+    else:
       self.auto_overtake_direction = LaneChangeDirection.none
-      if not (driver_enabled or physical_stalk_press or remote or self.web_change):
-        if self.auto_overtake_in_progress and self.lane_change_direction == LaneChangeDirection.left:
-          self.auto_overtake_direction = LaneChangeDirection.left
-        elif (self.auto_overtake_return_in_progress or self.centerline_return_active) and self.lane_change_direction == LaneChangeDirection.right:
-          self.auto_overtake_direction = LaneChangeDirection.right
 
     if self.auto_overtake_in_progress and self.lane_change_state not in lc_active_states:
       if prev_lane_change_state in lc_active_states:
@@ -2332,26 +2353,50 @@ class DesireHelper:
 
     nav_allowed = navigation_allowed(carrotMan, carstate, indicator_valid and long_active)
     turning = self.turn_direction != TurnDirection.none
-    changing = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
-    continuing = changing if self.auto_turn_signal_lane_change else turning
-    overtake_continuing = changing and self.auto_overtake_direction != LaneChangeDirection.none
-    if (not overtake_continuing and (not carrot_fresh or not nav_allowed)) or not continuing or self.lane_change_direction != self.auto_turn_signal:
-      self.auto_turn_signal = LaneChangeDirection.none
+    lc_signaling = self.lane_change_state in (
+      LaneChangeState.preLaneChange, LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing
+    )
+    target_dir = self.lane_change_direction
+    if target_dir == LaneChangeDirection.none and self.lane_change_state == LaneChangeState.preLaneChange:
+      if self.auto_overtake_direction != LaneChangeDirection.none:
+        target_dir = self.auto_overtake_direction
+      elif self.atc_active == 1 and self.atc_type in ("fork left", "atc left"):
+        target_dir = LaneChangeDirection.left
+      elif self.atc_active == 1 and self.atc_type in ("fork right", "atc right"):
+        target_dir = LaneChangeDirection.right
+      elif self.highway_lane.active and self.highway_lane.confirmed:
+        target_dir = LaneChangeDirection.left if self.highway_lane.side == BLINKER_LEFT else LaneChangeDirection.right
+
     raw_lamps = (carstate.leftBlinker * 1 + carstate.rightBlinker * 2)
     echo_owned = (self.auto_signal_echo_side != BLINKER_NONE and (raw_lamps & self.auto_signal_echo_side) == raw_lamps)
-    driver_owned = raw_lamps != 0 and not (self.boundary_indicator.blocked & raw_lamps) and not echo_owned
-    if self.auto_turn_signal == LaneChangeDirection.none and nav_allowed and not driver_owned and self.atc_active == 1:
-      if turning and self.atc_type in ("turn left", "turn right"):
-        self.auto_turn_signal = self.lane_change_direction
-        self.auto_turn_signal_lane_change = False
-      elif self.lane_change_state == LaneChangeState.laneChangeStarting and self.atc_type in ("fork left", "fork right", "atc left", "atc right"):
-        self.auto_turn_signal = self.lane_change_direction
+    driver_owned = self.manual_blinker_override or (
+      raw_lamps != 0 and not (self.boundary_indicator.blocked & raw_lamps) and not echo_owned
+    )
+    if driver_owned:
+      # 운전자가 수동 방향지시등을 조작하면 자동 방향지시등 출력을 즉시 해제하고 수동 입력을 최우선한다.
+      self.auto_turn_signal = LaneChangeDirection.none
+      self.auto_turn_signal_lane_change = False
+      self.auto_signal_echo_side = BLINKER_NONE
+      self.auto_signal_echo_active = False
+    else:
+      continuing = lc_signaling if self.auto_turn_signal_lane_change else turning
+      overtake_continuing = lc_signaling and self.auto_overtake_direction != LaneChangeDirection.none
+      if ((not overtake_continuing and (not carrot_fresh or not nav_allowed)) or
+          not continuing or target_dir != self.auto_turn_signal):
+        self.auto_turn_signal = LaneChangeDirection.none
+      if self.auto_turn_signal == LaneChangeDirection.none and nav_allowed and self.atc_active == 1:
+        if turning and self.atc_type in ("turn left", "turn right"):
+          self.auto_turn_signal = target_dir
+          self.auto_turn_signal_lane_change = False
+        elif lc_signaling and target_dir != LaneChangeDirection.none and self.atc_type in ("fork left", "fork right", "atc left", "atc right"):
+          self.auto_turn_signal = target_dir
+          self.auto_turn_signal_lane_change = True
+      elif (self.auto_turn_signal == LaneChangeDirection.none and lc_signaling and
+            target_dir != LaneChangeDirection.none and
+            ((nav_allowed and (self.highway_change or self.right_ahead_change or
+                               (self.highway_lane.active and self.highway_lane.confirmed))) or
+             self.auto_overtake_direction != LaneChangeDirection.none)):
+        self.auto_turn_signal = target_dir
         self.auto_turn_signal_lane_change = True
-    elif (self.auto_turn_signal == LaneChangeDirection.none and not driver_owned and
-          self.lane_change_state == LaneChangeState.laneChangeStarting and
-          ((nav_allowed and (self.highway_change or self.right_ahead_change)) or
-           self.auto_overtake_direction != LaneChangeDirection.none)):
-      self.auto_turn_signal = self.lane_change_direction
-      self.auto_turn_signal_lane_change = True
     self.signal_echo.update(self.auto_turn_signal, self.auto_turn_signal_lane_change)
     self._update_external_auto_signal_echo_owner()

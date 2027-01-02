@@ -7,7 +7,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from openpilot.common.atc_params import right_lane_change_distance
+from openpilot.common.atc_params import RIGHT_LANE_CHANGE_MAX_M, right_lane_change_distance
 from openpilot.common.tbt_signal import navigation_allowed
 from openpilot.selfdrive.carrot.signal_road_policy import signal_detection_suspended as confirmed_highway
 from blink_protocol import LIMIT, encode, finite, fresh
@@ -42,8 +42,40 @@ def automatic_control_allowed(cs, cc, ss, always_lateral, holding_turn):
   # Lane-change indications still require actual lateral activation below.
   if str(cs.gearShifter) != 'drive':
     return False
+  if holding_turn and not cs.steerFaultTemporary and not cs.steerFaultPermanent:
+    return True
   return cc.latActive or ((ss.active or always_lateral) and cs.latEnabled and
                          not cs.steerFaultTemporary and not cs.steerFaultPermanent)
+
+
+def detect_stalk_edges(cs, tracker):
+  l_cnt = getattr(cs, 'leftBlinkerStalkCount', None)
+  r_cnt = getattr(cs, 'rightBlinkerStalkCount', None)
+  if type(l_cnt) is not int or type(r_cnt) is not int:
+    tracker[0] = tracker[1] = None
+    return False, False
+  prev_l, prev_r = tracker
+  tracker[0], tracker[1] = l_cnt, r_cnt
+  if prev_l is None or prev_r is None:
+    return False, False
+  return l_cnt != prev_l, r_cnt != prev_r
+
+
+def manual_blinker_override(cs, hold, now, left_edge, right_edge):
+  """운전자가 물리 깜빡이 레버를 조작하면(래치 고정, 반대 방향 조작, 초기 B1 탭 이후 재조작) 즉시 수동을 우선한다."""
+  if getattr(cs, 'blinkerLever', 0) == 2:
+    return True
+  if getattr(cs, 'turnSignalDriverValid', False) and getattr(cs, 'turnSignalDriverDirection', 0) in (1, 2):
+    return True
+  if not hold or hold.get('source') == 'bluetooth':
+    return False
+  h_dir = hold.get('direction')
+  opp_lamp = bool(cs.rightBlinker) if h_dir == 'left' else bool(cs.leftBlinker)
+  opp_edge = right_edge if h_dir == 'left' else left_edge
+  same_edge = left_edge if h_dir == 'left' else right_edge
+  if opp_lamp or opp_edge:
+    return True
+  return same_edge and (now - hold.get('time', now) > 0.75)
 
 
 def turn_heading(sm, now):
@@ -97,7 +129,9 @@ def main(fd, ble=False, kick=False):
   with car.CarParams.from_bytes(Params().get('CarParams')) as cp:
     fingerprint = cp.carFingerprint
     front_radar_available = not getattr(cp, 'radarUnavailable', True)
-    native_hold = native_hold_supported(cp) and not kick
+    # Carrot-B1 BLE 보드 연결 시에는 저속·정차 교차로 대기에서도 끊기지 않도록 B1 물리 연속 홀드(op=4/5)를 사용하고
+    # ADRV_0x1EA 홀드로 수동 레버 입력을 덮어쓰지 않게 한다.
+    native_hold = native_hold_supported(cp) and not kick and not ble
     if getattr(cp, 'passive', False):
       return
     if kick:
@@ -123,6 +157,7 @@ def main(fd, ble=False, kick=False):
   feedback, activated_id = {}, None
   observation_feedback, tap_echo = ObservationFeedback(), TapEcho()
   release_until = 0.
+  stalk_tracker = [None, None]
   def record_ownership(value):
     previous = read_json(RUNTIME/'boundary-indicator.json', {})
     previous = previous if isinstance(previous, dict) else {}
@@ -160,6 +195,10 @@ def main(fd, ble=False, kick=False):
                 action in device.get('mapping', {}).values() and policy.hold['time'] > cancelled.get(mac, 0) and
                 not (learning.get('address') == mac and learning.get('until', 0) > now))
     cs = sm['carState']
+    left_stalk_edge, right_stalk_edge = detect_stalk_edges(cs, stalk_tracker) if ok else (False, False)
+    driver_manual = ok and manual_blinker_override(cs, policy.hold, now, left_stalk_edge, right_stalk_edge)
+    peer_override = fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'
+    manual_override = driver_manual or peer_override
     # EV4 Jetlink needs an explicit physical request for the BLE lane command.
     # Leave the lane journal intact for DesireHelper and keep its driving gates.
     if (fingerprint == 'KIA_EV4' and not ble and ok and
@@ -175,23 +214,28 @@ def main(fd, ble=False, kick=False):
                      fresh(sm.recv_time[k], now, 1.0 if k == 'carrotMan' and automatic.direction else .35)
                      for k in ('modelV2', 'carrotMan'))
     travelled = travel.update(now, cs.vEgo, ok, standstill=getattr(cs, 'standstill', False), gear=str(cs.gearShifter))
-    auto_valid = not auto_paused and auto_fresh and ok and automatic_control_allowed(
-      cs, sm['carControl'], sm['selfdriveState'], params.get_bool('AlwaysLateral'), automatic.direction is not None)
+    holding_turn = automatic.direction is not None
+    auto_valid = not auto_paused and not manual_override and auto_fresh and ok and automatic_control_allowed(
+      cs, sm['carControl'], sm['selfdriveState'], params.get_bool('AlwaysLateral'), holding_turn)
     auto_valid = auto_valid and not navigation_cancelled(sm, now)
-    # Independent TBT lamps also use the raw direction and distance. Recheck
-    # the newest control sample without changing manual or voice commands.
+    # 이미 점등된 좌·우회전 깜빡이는 교차로 신호·보행자 대기를 위해 브레이크를 밟아도 회전이 끝날 때까지 유지한다.
     nav_allowed = auto_fresh and navigation_allowed(sm['carrotMan'], cs, ok and sm['carControl'].longActive)
+    turn_valid = auto_valid and (holding_turn or nav_allowed)
+    lane_valid = auto_valid and sm['carControl'].latActive
     auto = None
     if auto_fresh:
       meta, ss = sm['modelV2'].meta, sm['selfdriveState']
       position, target = turn_observations(sm, now)
-      auto = automatic.update(now, mode, auto_valid and nav_allowed,
+      auto = automatic.update(now, mode, turn_valid,
                               ss.atcTurnStartMonoTime / 1e9, str(ss.atcTurnDirection), sm['carrotMan'].atcType,
                               str(meta.desire), str(meta.autoTurnSignal) if meta.autoTurnSignalLaneChange and sm['carControl'].latActive else None,
                               speed=cs.vEgo, angle=cs.steeringAngleDeg, heading=turn_heading(sm, now),
                               distance=sm['carrotMan'].xDistToTurn, position=position, target=target,
                               travel=travelled, use_travel=True,
-                              pressed=getattr(cs, 'steeringPressed', False), torque=getattr(cs, 'steeringTorque', 0.))
+                              pressed=getattr(cs, 'steeringPressed', False), torque=getattr(cs, 'steeringTorque', 0.),
+                              x_turn_info=int(getattr(sm['carrotMan'], 'xTurnInfo', 0) or 0),
+                              yaw_rate=float(getattr(cs, 'yawRate', 0.) or 0.),
+                              lane_valid=lane_valid)
     else:
       automatic.update(now, mode, False, 0., 'none', '', 'none', use_travel=True)
     # The ATC add-on lights the real right indicator. Its CAN feedback goes through the
@@ -199,7 +243,8 @@ def main(fd, ble=False, kick=False):
     # The shared road policy requires an explicit, fresh motorway/expressway
     # category. Missing road class or lane count alone never extends the window.
     atc_mode = params.get_int('AutoTurnControl')
-    tbt_distance = right_lane_change_distance(params, highway=confirmed_highway(sm, now))
+    raw_tbt_distance = right_lane_change_distance(params, highway=confirmed_highway(sm, now))
+    tbt_distance = min(RIGHT_LANE_CHANGE_MAX_M, raw_tbt_distance + 20) if raw_tbt_distance > 0 else 0
     tbt_enabled = nav_allowed and mode == 2 and atc_mode in (1, 2) and tbt_distance > 0
     front_clear = (tbt_enabled and front_radar_available and 'radarState' in sm.services and sm.valid['radarState'] and
                    sm.alive['radarState'] and fresh(sm.recv_time['radarState'], now, .35) and
@@ -209,7 +254,7 @@ def main(fd, ble=False, kick=False):
                           valid=(auto_valid and fresh(sm.recv_time['carrotMan'], now, .35) and
                                  sm['carControl'].latActive and params.get_int('LaneChangeNeedTorque') == 0),
                           cs=cs, model=sm['modelV2'] if auto_fresh else None, nav=sm['carrotMan'] if auto_fresh else None,
-                          manual=bool(commands) or (fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'),
+                          manual=bool(commands) or manual_override,
                           busy=auto is not None or (policy.hold is not None and tbt.phase not in ('waiting', 'changing', 'finishing')))
     if tbt_auto is not None:
       if tbt_auto[0] != 'tbt_display' or low_speed_ownership.ready(now, tbt.started, sm['modelV2'].meta,
@@ -225,11 +270,10 @@ def main(fd, ble=False, kick=False):
     own_tap = (observation.owned is not None and tap_echo.matches(
       now, cs, observation.owned[1], observation.owned[0], observation_feedback.value))
     observe_auto = observation.update(now, meta,
-      allowed=(not auto_paused and mode in (1, 2) and observation_enabled and ok and model_fresh and
+      allowed=(not auto_paused and not manual_override and mode in (1, 2) and observation_enabled and ok and model_fresh and
                observation_allowed(cs, sm['carControl'], sm['modelV2'], observed_source, now, observation.owned is not None, own_tap) and
                (observation.owned is not None or fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'ready')),
-      busy=bool(commands) or auto is not None or (policy.hold is not None and policy.hold['source'] != 'observation') or
-           (fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'),
+      busy=bool(commands) or auto is not None or (policy.hold is not None and policy.hold['source'] != 'observation') or manual_override,
       record=record_ownership)
     if auto is None and observe_auto:
       auto = observe_auto
@@ -243,11 +287,11 @@ def main(fd, ble=False, kick=False):
       allowed=(mode == 2 and auto_valid and sm['carControl'].latActive),
       peer_ready=peer_fresh and not feedback.get('lamps') and not feedback.get('accepted_id') and (
         feedback.get('state') == 'ready'), hold=policy.hold,
-      busy=(auto is not None or bool(commands) or not peer_fresh or feedback.get('state') == 'driver_override'))
+      busy=(auto is not None or bool(commands) or not peer_fresh or manual_override))
     if voice_auto:
       auto = voice_auto
     local_observation = (auto is not None and auto[0] == 'observation') or (auto is None and (policy.hold is None or policy.hold['source'] == 'observation'))
-    policy_valid = (not auto_paused and ok and model_fresh) if local_observation else auto_valid
+    policy_valid = (not auto_paused and not manual_override and ok and model_fresh) if local_observation else auto_valid
     commands, hold = policy.update(now, mode, ok, commands, cs.vEgo, cs.steeringAngleDeg,
                                   str(cs.gearShifter), remote, auto, policy_valid)
     if voice.bind(hold):
@@ -256,10 +300,10 @@ def main(fd, ble=False, kick=False):
     voice_hold = hold if voice.direction and hold and hold['id'] == voice.hold_id else None
     voice_tap.prepare_tap(now, voice_hold, 0., cs)
     observation_feedback.prepare(now, hold, meta, cs)
-    receiver_override = fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'
+    receiver_override = manual_override
     # Kick reports a verified physical lever override; external receiver echoes
-    # retain their existing confirmed-turn exception.
-    tbt_turn_hold = bool(not kick and native_hold and hold and hold['source'] == 'turn' and automatic.journey.active)
+    # retain their existing confirmed-turn exception unless CAN confirms driver lever action.
+    tbt_turn_hold = bool(not kick and native_hold and not driver_manual and hold and hold['source'] == 'turn' and automatic.journey.active)
     # A confirmed TBT lamp is maintained by the comma-side lease. Receiver
     # one-touch ownership ending must not erase the ongoing turn. This cannot
     # activate a hold whose initial send and lamp were never acknowledged.
@@ -277,13 +321,12 @@ def main(fd, ble=False, kick=False):
           (hold['direction'] == 'right' and cs.rightBlinker and not cs.leftBlinker)):
       activated_id = hold['id']
     activated_id = observation_feedback.activation(now, hold, cs, feedback, acknowledged, activated_id, ok)
-    if feedback.get('state') == 'driver_override' and not continuing_turn:
+    if receiver_override and not continuing_turn:
       release_until = 0.
-    if commands or (not native_hold and feedback.get('state') == 'driver_override'):
-      automatic.pending = None
-      automatic.journey.pending = None
-      automatic.journey.active = None
-      automatic.journey.cancelled_until = now+3.
+    if commands or (receiver_override and not tbt_turn_hold):
+      automatic.cancel(now)
+      observation.owned = None
+      policy.suppressed = True
     if policy.relight(now, activated_id, acknowledged and not receiver_override, cs.leftBlinker, cs.rightBlinker,
                                   retry_unlit=auto_valid and automatic.direction is not None and feedback.get('state') == 'ready'):
       hold, activated_id = policy.hold, None

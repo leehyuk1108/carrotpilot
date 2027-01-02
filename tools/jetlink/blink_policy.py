@@ -8,6 +8,7 @@ from blink_turn_journey import TurnJourney
 
 NEAR_STOP = 5 / 3.6
 MAX_HOLD = 300.
+MAX_RELIGHTS = 8
 
 
 class Policy:
@@ -34,10 +35,11 @@ class Policy:
     self.started, self.off_since, self.relights = now, None, 0
 
   def relight(self, now, activated_id, acknowledged, left, right, *, retry_unlit=False):
-    """One recovery tap after a completed receiver send, never a rejected send/cancel."""
+    """신호 대기 중 일시 통신 지연 등으로 점멸이 꺼졌을 때 홀드 종료 전까지 자동 복구한다."""
     h = self.hold
-    if (not h or h['source'] not in ('turn', 'observation', 'tbt_display') or (activated_id != h['id'] and not retry_unlit) or not acknowledged or
-        self.relights or left or right):
+    if (not h or h['source'] not in ('turn', 'observation', 'tbt_display', 'lane') or
+        (activated_id != h['id'] and not retry_unlit) or not acknowledged or
+        self.relights >= MAX_RELIGHTS or left or right):
       self.off_since = None
       return False
     self.off_since = now if self.off_since is None else self.off_since
@@ -135,15 +137,22 @@ class AutomaticSignals:
     self.cancelled_target = None
     self.journey = TurnJourney()
 
+  def cancel(self, now):
+    self.direction = None
+    self.pending = None
+    self.reason = 'driver_override'
+    self.journey.cancel(now)
+
   def update(self, now, mode, valid, cue, direction, atc_type, desire, lane=None, *, speed=0., angle=0., heading=0., distance=None, position=None, target=None,
-             travel=None, use_travel=False, pressed=False, torque=0.):
+             travel=None, use_travel=False, pressed=False, torque=0., x_turn_info=0, yaw_rate=0., lane_valid=None):
+    eff_lane_valid = valid if lane_valid is None else bool(lane_valid)
     if use_travel:
       result = self.journey.update(now, mode, valid, cue, direction, atc_type,
         travel=travel, distance=distance, speed=speed, angle=angle, heading=heading,
-        pressed=pressed, torque=torque, target=target)
+        pressed=pressed, torque=torque, target=target, x_turn_info=x_turn_info, yaw_rate=yaw_rate)
       self.direction = self.journey.active['direction'] if self.journey.active else None
       self.reason = self.journey.reason
-      return result or (('lane', lane) if valid and lane in ('left', 'right') else None)
+      return result or (('lane', lane) if eff_lane_valid and lane in ('left', 'right') else None)
     previous, self.cue = self.cue, cue
     changed_mode, self.mode = mode != self.mode, mode
     if not valid or not mode or changed_mode:
