@@ -32,7 +32,8 @@ def compatible(bus: int, messages: dict[int, int]) -> bool:
   # Panda independently confirms R on the sole active E-CAN gear layout (0x45 DLC=24 XOR 0x40 DLC=32).
   gear_45 = messages.get(0x45) == 24 and 0x40 not in messages
   gear_40 = messages.get(0x40) == 32 and 0x45 not in messages
-  other_gears = 0x70 in messages or 0x130 in messages
+# K8/ccNC cars carry 0x130 GEAR_SHIFTER alongside 0x45; only 0x70 marks another gear layout.
+  other_gears = 0x70 in messages
   return bus % 4 == 0 and (gear_45 or gear_40) and not other_gears and messages.get(SVM_STATUS) == 8
 
 
